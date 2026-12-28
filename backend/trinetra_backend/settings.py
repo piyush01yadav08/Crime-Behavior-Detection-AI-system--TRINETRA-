@@ -201,6 +201,14 @@ else:
     ]
 CORS_ALLOW_CREDENTIALS = True
 
+# Trusted HTTPS origins for CSRF (Railway / Vercel / custom domains)
+_raw_csrf = os.getenv("CSRF_TRUSTED_ORIGINS", "").strip()
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in _raw_csrf.split(",") if o.strip()] if _raw_csrf else []
+
+# Respect TLS termination header from reverse proxies (Railway / Nginx / Cloudflare)
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
 # Internationalization
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
@@ -215,6 +223,7 @@ MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # AI Pipeline Configuration
+AI_PERFORMANCE_PRESET = os.getenv("AI_PERFORMANCE_PRESET", "balanced").strip().lower()
 YOLO_MODEL_PATH = os.getenv("YOLO_MODEL_PATH", str(ROOT_DIR / "ai_engine" / "models" / "yolov8s.pt"))
 CONFIDENCE_THRESHOLD = float(os.getenv("CONFIDENCE_THRESHOLD", 0.45))
 WEAPON_MODEL_PATH = os.getenv("WEAPON_MODEL_PATH", "")
