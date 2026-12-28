@@ -279,6 +279,7 @@ class ThreadedFrameGrabber:
 class StreamService:
     def __init__(self):
         self.mode = "webcam"  # "webcam" or "simulated"
+        self.active_camera_id = "CAM-02"
         self.grabber: Optional[ThreadedFrameGrabber] = None
         self.sim_tick = 0
         self.sim_start_time = time.time()
@@ -292,26 +293,56 @@ class StreamService:
         self._frame_seq: int = 0
         self._active_source: str = "initializing"
 
+        # Decoupled Producer-Consumer Architecture
         self._worker_thread = None
+        self._ai_worker_thread = None
+        self._pending_ai_frame = None
+        self._pending_ai_lock = threading.Lock()
+        self._ai_trigger_event = threading.Event()
+        self._latest_ingested_frame = None
+        self._latest_ingested_ts = 0.0
+        self._latest_ingested_camera_id = None
+
+        # Display FPS tracking
+        self._current_disp_fps = 25.0
+        self._disp_frame_count = 0
+        self._disp_fps_calc_ts = time.time()
 
     def _ensure_worker(self):
         with self._lock:
             if self.mode == "webcam" and self.grabber is None:
-                src_val = getattr(settings, "CAMERA_SOURCE", "0")
-                src = int(src_val) if str(src_val).isdigit() else src_val
+                src = self._resolve_camera_source(self.active_camera_id)
                 w = getattr(settings, "FRAME_WIDTH", 640)
                 h = getattr(settings, "FRAME_HEIGHT", 360)
                 self.grabber = ThreadedFrameGrabber(src=src, width=w, height=h)
                 self.grabber.start()
                 self._active_source = "physical_camera"
 
+            # 1. High-speed video capture and delivery thread
             if self._worker_thread is None or not self._worker_thread.is_alive():
                 self._running = True
                 self._worker_thread = threading.Thread(target=self._capture_and_process_loop, daemon=True)
                 self._worker_thread.start()
 
+            # 2. Asynchronous AI inference background worker
+            if self._ai_worker_thread is None or not self._ai_worker_thread.is_alive():
+                self._running = True
+                self._ai_worker_thread = threading.Thread(target=self._ai_inference_worker_loop, daemon=True)
+                self._ai_worker_thread.start()
+
     def get_camera_status(self) -> Dict[str, Any]:
         with self._lock:
+            if self.mode == "browser":
+                age = time.time() - self._latest_ingested_ts
+                is_fresh = self._latest_ingested_frame is not None and age < 5.0
+                return {
+                    "mode": "browser",
+                    "status": "connected" if is_fresh else "waiting_for_frames",
+                    "reason": "Receiving live frames from PC/mobile browser camera" if is_fresh else "Waiting for camera permission/frames from browser",
+                    "is_connected": is_fresh,
+                    "is_usable": is_fresh,
+                    "active_source": "browser_camera" if is_fresh else "offline",
+                }
             if self.mode == "simulated":
                 return {
                     "mode": "simulated",
@@ -345,8 +376,8 @@ class StreamService:
 
     def set_mode(self, mode: str) -> Tuple[bool, str]:
         with self._mode_lock:
-            if mode not in ["webcam", "simulated"]:
-                return False, f"Invalid mode '{mode}'. Supported modes are: ['webcam', 'simulated']"
+            if mode not in ["webcam", "simulated", "browser"]:
+                return False, f"Invalid mode '{mode}'. Supported modes are: ['webcam', 'simulated', 'browser']"
 
             if mode == self.mode:
                 return True, f"Mode is already '{mode}'"
@@ -356,26 +387,95 @@ class StreamService:
             logger.info(f"StreamService mode transition requested: {prev_mode} -> {mode}")
 
             with self._lock:
+                with self._pending_ai_lock:
+                    self._pending_ai_frame = None
                 if mode == "simulated":
                     if self.grabber is not None:
                         logger.info("Stopping physical camera grabber for simulated mode")
                         self.grabber.stop()
                         self.grabber = None
                     self._active_source = "simulated"
+                elif mode == "browser":
+                    if self.grabber is not None:
+                        logger.info("Stopping physical camera grabber for browser camera mode")
+                        self.grabber.stop()
+                        self.grabber = None
+                    self._active_source = "browser_camera"
                 elif mode == "webcam":
                     if self.grabber is None:
-                        src_val = getattr(settings, "CAMERA_SOURCE", "0")
-                        src = int(src_val) if str(src_val).isdigit() else src_val
+                        src = self._resolve_camera_source(self.active_camera_id)
                         w = getattr(settings, "FRAME_WIDTH", 640)
                         h = getattr(settings, "FRAME_HEIGHT", 360)
-                        logger.info(f"Starting physical camera grabber on source {src}")
+                        logger.info(f"Starting camera grabber for {self.active_camera_id} on source {src}")
                         self.grabber = ThreadedFrameGrabber(src=src, width=w, height=h)
                         self.grabber.start()
                     self._active_source = "physical_camera"
 
             return True, f"Mode successfully switched to '{mode}'"
 
-    def _generate_synthetic_frame(self, is_fallback: bool = False, fallback_reason: str = ""):
+    def set_active_camera(self, camera_id: str):
+        if not camera_id:
+            return
+        with self._lock:
+            changed = (camera_id != self.active_camera_id)
+            self.active_camera_id = camera_id
+            # If this camera defines a real stream_url in the DB, point grabber at it dynamically
+            if changed and self.mode == "webcam":
+                new_src = self._resolve_camera_source(camera_id)
+                if new_src is not None and (self.grabber is None or self.grabber.src != new_src):
+                    if self.grabber is not None:
+                        self.grabber.stop()
+                    w = getattr(settings, "FRAME_WIDTH", 640)
+                    h = getattr(settings, "FRAME_HEIGHT", 360)
+                    self.grabber = ThreadedFrameGrabber(src=new_src, width=w, height=h)
+                    self.grabber.start()
+
+    @staticmethod
+    def _resolve_camera_source(camera_id: str):
+        """Resolves per-camera stream source (RTSP URL, HTTP URL, file path, or device index) from DB or env."""
+        try:
+            from cameras.models import Camera
+            cam = Camera.objects.filter(id=camera_id).first()
+            if cam and (cam.stream_url or "").strip():
+                raw = cam.stream_url.strip()
+                return int(raw) if raw.isdigit() else raw
+        except Exception:
+            pass
+        src_val = str(getattr(settings, "CAMERA_SOURCE", "0")).strip()
+        return int(src_val) if src_val.isdigit() else src_val
+
+    def _generate_offline_frame(self, camera_id: str = "CAM-02", reason: str = "Camera source unreachable"):
+        """Honest diagnostic frame when a real camera/RTSP stream is offline (never fakes live footage)."""
+        import numpy as np
+        try:
+            import cv2
+        except ImportError:
+            return None
+
+        w = getattr(settings, "FRAME_WIDTH", 640)
+        h = getattr(settings, "FRAME_HEIGHT", 360)
+        frame = np.full((h, w, 3), (12, 16, 28), dtype=np.uint8)
+        ts_str = time.strftime("%Y-%m-%d %H:%M:%S")
+        cv2.rectangle(frame, (0, 0), (w, 34), (20, 24, 60), -1)
+        cv2.line(frame, (0, 34), (w, 34), (40, 80, 220), 2)
+        cv2.putText(frame, f"{camera_id} | NO CAMERA SIGNAL | {ts_str}", (14, 22),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (100, 180, 255), 1, cv2.LINE_AA)
+        msg = "CAMERA DISCONNECTED / NO STREAM SOURCE"
+        (tw, _), _ = cv2.getTextSize(msg, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
+        cv2.putText(frame, msg, ((w - tw) // 2, h // 2 - 10),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (180, 195, 225), 1, cv2.LINE_AA)
+        reason_txt = (reason or "Check RTSP URL or local camera device")[:72]
+        (rw, _), _ = cv2.getTextSize(reason_txt, cv2.FONT_HERSHEY_SIMPLEX, 0.38, 1)
+        cv2.putText(frame, reason_txt, ((w - rw) // 2, h // 2 + 18),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.38, (120, 138, 175), 1, cv2.LINE_AA)
+        return frame
+
+    def _generate_synthetic_frame(
+        self,
+        is_fallback: bool = False,
+        fallback_reason: str = "",
+        camera_id: str = "CAM-02",
+    ):
         import numpy as np
         try:
             import cv2
@@ -428,12 +528,17 @@ class StreamService:
             # Explicit Simulated Mode Header
             cv2.rectangle(frame, (0, 0), (w, 28), (20, 35, 15), -1)
             cv2.line(frame, (0, 28), (w, 28), (40, 200, 60), 1)
-            cv2.putText(frame, f"CAM-02 [SIMULATED CCTV MODE] {ts_str}", (15, 18),
+            cv2.putText(frame, f"{camera_id} [SIMULATED CCTV MODE] {ts_str}", (15, 18),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.45, (60, 230, 90), 1, cv2.LINE_AA)
 
         return frame
 
     def _capture_and_process_loop(self):
+        """
+        Dedicated high-speed video capture and delivery thread (Producer).
+        Operates at target STREAM_FPS (e.g. 25 FPS) with zero backlog.
+        Deposits newest frame for background AI worker when idle and annotates using latest AI state.
+        """
         import cv2
 
         fps = getattr(settings, "STREAM_FPS", 25)
@@ -448,9 +553,21 @@ class StreamService:
 
             with self._lock:
                 current_mode = self.mode
+                current_camera_id = self.active_camera_id
                 grabber_ref = self.grabber
 
-            if current_mode == "webcam" and grabber_ref is not None:
+            if current_mode == "browser":
+                if self._latest_ingested_frame is not None and (time.time() - self._latest_ingested_ts) < 5.0:
+                    frame = self._latest_ingested_frame.copy()
+                    capture_ts = self._latest_ingested_ts
+                    self._active_source = "browser_camera"
+                else:
+                    frame = self._generate_offline_frame(
+                        camera_id=current_camera_id,
+                        reason="Waiting for PC or mobile browser camera frames",
+                    )
+                    self._active_source = "offline"
+            elif current_mode == "webcam" and grabber_ref is not None:
                 grabbed_frame, grabbed_ts = grabber_ref.get_latest_frame()
                 if grabbed_frame is not None:
                     frame = grabbed_frame
@@ -459,23 +576,45 @@ class StreamService:
                 else:
                     is_fallback = True
                     fallback_reason = grabber_ref.status_reason or "Camera disconnected or unusable"
-                    frame = self._generate_synthetic_frame(is_fallback=True, fallback_reason=fallback_reason)
-                    self._active_source = "fallback_simulation"
+                    frame = self._generate_offline_frame(
+                        camera_id=current_camera_id,
+                        reason=fallback_reason,
+                    )
+                    self._active_source = "offline"
             else:
-                frame = self._generate_synthetic_frame(is_fallback=False)
+                frame = self._generate_synthetic_frame(
+                    is_fallback=False,
+                    camera_id=current_camera_id,
+                )
                 self._active_source = "simulated"
 
             if frame is None:
-                time.sleep(0.04)
+                time.sleep(0.02)
                 continue
 
-            try:
-                annotated, telemetry = ai_engine_service.process_frame(frame, camera_id="CAM-02")
-                self._latest_latency_ms = round((time.time() - capture_ts) * 1000, 1)
+            # Calculate live display FPS
+            self._disp_frame_count += 1
+            now = time.time()
+            elapsed_disp = now - self._disp_fps_calc_ts
+            if elapsed_disp >= 1.0:
+                self._current_disp_fps = round(self._disp_frame_count / elapsed_disp, 1)
+                self._disp_frame_count = 0
+                self._disp_fps_calc_ts = now
 
-                # Attach source metadata to latest telemetry
-                telemetry["stream_mode"] = current_mode
-                telemetry["active_source"] = self._active_source
+            # Deposit newest frame into single-element bounded buffer for AI inference worker
+            with self._pending_ai_lock:
+                if self._pending_ai_frame is None:
+                    self._pending_ai_frame = (frame.copy(), capture_ts, current_mode, current_camera_id)
+                    self._ai_trigger_event.set()
+
+            try:
+                # Fast annotation using latest confirmed tracking observations (3-5ms)
+                annotated = ai_engine_service.annotate_frame(
+                    frame,
+                    camera_id=current_camera_id,
+                    display_fps=self._current_disp_fps,
+                )
+                self._latest_latency_ms = round((time.time() - capture_ts) * 1000, 1)
 
                 ret, buffer = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 72])
                 if ret:
@@ -487,13 +626,113 @@ class StreamService:
                 del buffer
                 del annotated
             except Exception as e:
-                logger.error(f"Error in stream processing loop: {e}")
+                logger.error(f"Error in video streaming loop: {e}")
             finally:
                 del frame
 
             elapsed = time.time() - loop_start
-            sleep_time = max(0.005, target_interval - elapsed)
+            sleep_time = max(0.002, target_interval - elapsed)
             time.sleep(sleep_time)
+
+    def _ai_inference_worker_loop(self):
+        """
+        Dedicated background worker for AI inference (Consumer).
+        Pulls newest frame from bounded buffer without blocking the video capture thread.
+        Updates tracking and behavioral analysis state atomically.
+        """
+        while self._running:
+            self._ai_trigger_event.wait(timeout=0.08)
+            if not self._running:
+                break
+
+            frame_data = None
+            with self._pending_ai_lock:
+                if self._pending_ai_frame is not None:
+                    frame_data = self._pending_ai_frame
+                    self._pending_ai_frame = None
+                self._ai_trigger_event.clear()
+
+            if frame_data is None:
+                continue
+
+            ai_frame, ai_capture_ts, ai_mode, ai_camera_id = frame_data
+            try:
+                ai_engine_service.run_inference_on_frame(ai_frame, camera_id=ai_camera_id)
+            except Exception as e:
+                logger.error(f"Error in background AI inference worker: {e}")
+            finally:
+                del ai_frame
+
+    def ingest_frame(self, jpeg_bytes: bytes, camera_id: str = "CAM-02") -> Tuple[bool, Dict[str, Any]]:
+        """
+        Accepts a JPEG frame uploaded from a browser-permitted PC integrated or mobile camera,
+        feeds it into the AI inference worker, annotates it, and publishes it to live MJPEG/snapshot streams.
+        """
+        if not jpeg_bytes:
+            return False, {"error": "Empty frame payload."}
+        if len(jpeg_bytes) > 5 * 1024 * 1024:
+            return False, {"error": "Frame exceeds 5 MB limit."}
+
+        import cv2
+        import numpy as np
+
+        np_buf = np.frombuffer(jpeg_bytes, dtype=np.uint8)
+        frame = cv2.imdecode(np_buf, cv2.IMREAD_COLOR)
+        if frame is None or frame.size == 0:
+            return False, {"error": "Invalid JPEG image data."}
+
+        capture_ts = time.time()
+        h, w = frame.shape[:2]
+        cam_id = camera_id or self.active_camera_id or "CAM-02"
+
+        with self._lock:
+            self.active_camera_id = cam_id
+            self._latest_ingested_frame = frame
+            self._latest_ingested_ts = capture_ts
+            self._latest_ingested_camera_id = cam_id
+            self._active_source = "browser_camera"
+            if self.mode != "browser":
+                self.mode = "browser"
+                if self.grabber is not None:
+                    self.grabber.stop()
+                    self.grabber = None
+
+        # Ensure background AI inference worker is running
+        with self._lock:
+            if self._ai_worker_thread is None or not self._ai_worker_thread.is_alive():
+                self._running = True
+                self._ai_worker_thread = threading.Thread(target=self._ai_inference_worker_loop, daemon=True)
+                self._ai_worker_thread.start()
+
+        # Enqueue frame for async YOLOv8 + Kalman-IoU + behavior analysis
+        with self._pending_ai_lock:
+            if self._pending_ai_frame is None:
+                self._pending_ai_frame = (frame.copy(), capture_ts, "browser", cam_id)
+                self._ai_trigger_event.set()
+
+        # Annotate with latest AI observations and publish to live snapshot / MJPEG subscribers
+        annotated = ai_engine_service.annotate_frame(
+            frame,
+            camera_id=cam_id,
+            display_fps=self._current_disp_fps,
+        )
+        self._latest_latency_ms = round((time.time() - capture_ts) * 1000, 1)
+        ret, buffer = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+        if ret:
+            with self._new_frame_event:
+                self._latest_jpeg = buffer.tobytes()
+                self._frame_seq += 1
+                self._new_frame_event.notify_all()
+
+        ctx = ai_engine_service.get_context(cam_id)
+        return True, {
+            "status": "ok",
+            "cameraId": cam_id,
+            "active_source": "browser_camera",
+            "width": int(w),
+            "height": int(h),
+            "telemetry": ctx.latest_telemetry,
+        }
 
     def get_latest_snapshot(self) -> Optional[bytes]:
         self._ensure_worker()
@@ -502,6 +741,7 @@ class StreamService:
 
     def generate_frames(self, camera_id: str = "CAM-02") -> Generator[bytes, None, None]:
         """Synchronous frame generator for WSGI, unit tests, and snapshot callers."""
+        self.set_active_camera(camera_id)
         self._ensure_worker()
         last_seq = -1
 
@@ -539,6 +779,7 @@ class StreamService:
         or triggering Django's fatal sync_to_async(list) buffering trap.
         """
         import asyncio
+        self.set_active_camera(camera_id)
         self._ensure_worker()
         last_seq = -1
 
@@ -570,8 +811,11 @@ class StreamService:
         with self._new_frame_event:
             self._running = False
             self._new_frame_event.notify_all()
+        self._ai_trigger_event.set()
         if self._worker_thread and self._worker_thread.is_alive():
             self._worker_thread.join(timeout=2.0)
+        if self._ai_worker_thread and self._ai_worker_thread.is_alive():
+            self._ai_worker_thread.join(timeout=2.0)
         with self._lock:
             if self.grabber is not None:
                 self.grabber.stop()

@@ -7,14 +7,33 @@
  * Default endpoint: ws://localhost:8000/ws/surveillance/
  */
 
-const DEFAULT_WS_URL =
-  (typeof import.meta !== "undefined" && import.meta.env && import.meta.env.VITE_WS_URL) ||
-  "ws://localhost:8000/ws/surveillance/";
+import { getStoredToken } from "./api.js";
 
-const ENABLE_REAL_WS =
-  typeof import.meta !== "undefined" &&
-  import.meta.env &&
-  import.meta.env.VITE_ENABLE_WEBSOCKET === "true";
+const resolveDefaultWsUrl = () => {
+  const envUrl =
+    typeof import.meta !== "undefined" && import.meta.env ? import.meta.env.VITE_WS_URL : "";
+  if (envUrl) return envUrl;
+  if (typeof window !== "undefined" && window.location) {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const host = window.location.port === "5173" ? `${window.location.hostname}:8000` : window.location.host;
+    return `${proto}//${host}/ws/surveillance/`;
+  }
+  return "ws://localhost:8000/ws/surveillance/";
+};
+
+const DEFAULT_WS_URL = resolveDefaultWsUrl();
+
+const isRealWsEnabled = () => {
+  const envFlag =
+    typeof import.meta !== "undefined" && import.meta.env
+      ? import.meta.env.VITE_ENABLE_WEBSOCKET
+      : undefined;
+  if (envFlag !== undefined) {
+    return envFlag === "true";
+  }
+  // Default to real Django Channels WebSocket in browsers; keep simulation in Node/test runners
+  return typeof window !== "undefined";
+};
 
 class WebSocketService {
   constructor() {
@@ -31,12 +50,7 @@ class WebSocketService {
 
   connect(url = DEFAULT_WS_URL) {
     this.isExplicitlyClosed = false;
-    const enableRealWs =
-      typeof import.meta !== "undefined" &&
-      import.meta.env &&
-      import.meta.env.VITE_ENABLE_WEBSOCKET !== undefined
-        ? import.meta.env.VITE_ENABLE_WEBSOCKET === "true"
-        : ENABLE_REAL_WS;
+    const enableRealWs = isRealWsEnabled();
 
     if (enableRealWs && typeof WebSocket !== "undefined") {
       try {
@@ -48,7 +62,11 @@ class WebSocketService {
           return; // Avoid duplicate connections
         }
 
-        this.socket = new WebSocket(url);
+        const token = getStoredToken();
+        const wsUrl = token
+          ? `${url}${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`
+          : url;
+        this.socket = new WebSocket(wsUrl);
 
         this.socket.onopen = () => {
           console.log("[TRINETRA WebSocket] Connected to Django Channels:", url);

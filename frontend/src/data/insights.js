@@ -10,7 +10,7 @@
 export const INSIGHTS_DATA = {
   summary: {
     lastUpdated: "2026-08-26T22:20:00",
-    modelEnginesActive: ["YOLOv8n", "DeepSORT-Kalman", "OpticalFlow-Aggression", "PerimeterTripwire-v2"],
+    modelEnginesActive: ["YOLOv8s", "Kalman-IoU", "KinematicBehaviorAnalyzer", "ZoneTripwireMonitor"],
     overallThreatLevel: "ELEVATED",
     anomalyIndex: 68.4
   },

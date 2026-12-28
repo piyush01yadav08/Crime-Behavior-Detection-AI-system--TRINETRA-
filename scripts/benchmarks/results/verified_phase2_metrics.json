@@ -1,0 +1,23 @@
+{
+  "first_frame_time_s": 0.0606,
+  "model_load_time_s": 5.82,
+  "time_to_first_inference_s": 0.1,
+  "simulated": {
+    "displayed_fps": 25.03,
+    "ai_inference_fps": 24.6,
+    "ai_latency_ms": 37.5,
+    "avg_latency_ms": 26.8,
+    "peak_latency_ms": 64.5,
+    "cpu_percent": 764.7,
+    "ram_mb": 506.89
+  },
+  "webcam": {
+    "displayed_fps": 24.89,
+    "ai_inference_fps": 15.2,
+    "ai_latency_ms": 109.8,
+    "avg_latency_ms": 26.6,
+    "peak_latency_ms": 69.7,
+    "cpu_percent": 769.6,
+    "ram_mb": 505.9
+  }
+}

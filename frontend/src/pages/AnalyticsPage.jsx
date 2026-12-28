@@ -36,6 +36,28 @@ import {
   Radio,
 } from "lucide-react";
 
+// Custom Dark Cyber Tooltip for Recharts (declared outside component to avoid remounting)
+function CustomTooltip({ active, payload, label }) {
+  if (active && payload && payload.length) {
+    return (
+      <div className="glass-panel p-3 rounded-xl border border-cyan-500/40 text-xs font-mono shadow-xl">
+        <p className="font-bold text-white mb-1">{label}</p>
+        {payload.map((entry, index) => (
+          <div key={`item-${index}`} className="flex items-center gap-2">
+            <span
+              className="w-2 h-2 rounded-full"
+              style={{ backgroundColor: entry.color }}
+            />
+            <span className="text-slate-300">{entry.name}:</span>
+            <span className="font-bold text-white">{entry.value}</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return null;
+}
+
 export function AnalyticsPage() {
   const [timeframe, setTimeframe] = useState("24h");
   const [metrics, setMetrics] = useState(ANALYTICS_METRICS);
@@ -69,10 +91,10 @@ export function AnalyticsPage() {
             setMetrics(m);
             setIsLiveConnected(true);
           }
-          if (Array.isArray(h) && h.length > 0) setHourlyData(h);
-          if (Array.isArray(b) && b.length > 0) setBehaviors(b);
-          if (Array.isArray(r) && r.length > 0) setRiskDistribution(r);
-          if (Array.isArray(c) && c.length > 0) setCameraIncidents(c);
+          if (Array.isArray(h)) setHourlyData(h);
+          if (Array.isArray(b)) setBehaviors(b);
+          if (Array.isArray(r)) setRiskDistribution(r);
+          if (Array.isArray(c)) setCameraIncidents(c);
         }
       } catch (e) {
         if (isMounted) setIsLiveConnected(false);
@@ -86,28 +108,6 @@ export function AnalyticsPage() {
       clearInterval(interval);
     };
   }, [timeframe]);
-
-  // Custom Dark Cyber Tooltip for Recharts
-  const CustomTooltip = ({ active, payload, label }) => {
-    if (active && payload && payload.length) {
-      return (
-        <div className="glass-panel p-3 rounded-xl border border-cyan-500/40 text-xs font-mono shadow-xl">
-          <p className="font-bold text-white mb-1">{label}</p>
-          {payload.map((entry, index) => (
-            <div key={`item-${index}`} className="flex items-center gap-2">
-              <span
-                className="w-2 h-2 rounded-full"
-                style={{ backgroundColor: entry.color }}
-              />
-              <span className="text-slate-300">{entry.name}:</span>
-              <span className="font-bold text-white">{entry.value}</span>
-            </div>
-          ))}
-        </div>
-      );
-    }
-    return null;
-  };
 
   return (
     <div className="space-y-6">
@@ -198,7 +198,7 @@ export function AnalyticsPage() {
             {metrics.trackedPersonsToday}
           </p>
           <span className="text-[10px] font-mono text-cyan-300">
-            Unique DeepSORT trajectories
+            Unique Kalman-IoU trajectories
           </span>
         </div>
 

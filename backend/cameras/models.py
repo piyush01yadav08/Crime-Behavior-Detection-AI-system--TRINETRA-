@@ -18,6 +18,8 @@ class Camera(models.Model):
     type = models.CharField(max_length=128, default="Outdoor Bullet Fixed")
     uptime = models.CharField(max_length=32, default="100%")
     loitering_enabled = models.BooleanField(default=True)
+    ai_enabled = models.BooleanField(default=True)
+    stream_url = models.CharField(max_length=512, blank=True, default="")
     preview_type = models.CharField(max_length=64, default="gate")
     featured = models.BooleanField(default=False)
     detections = models.JSONField(default=dict, blank=True)
@@ -53,6 +55,9 @@ class Camera(models.Model):
             "type": self.type,
             "uptime": self.uptime,
             "loiteringEnabled": bool(self.loitering_enabled),
+            "aiEnabled": bool(self.ai_enabled),
+            "streamUrl": self.stream_url or "",
+            "hasStreamSource": bool((self.stream_url or "").strip()),
             "previewType": self.preview_type,
             "featured": bool(self.featured),
             "detections": self.detections or {

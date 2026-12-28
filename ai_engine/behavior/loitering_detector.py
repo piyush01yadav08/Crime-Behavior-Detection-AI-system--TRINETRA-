@@ -22,10 +22,17 @@ class PersonState:
 
 
 class LoiteringDetector:
-    def __init__(self, distance_threshold: float = 60.0, time_threshold: float = 8.0, max_lost_time: float = 8.0):
+    def __init__(
+        self,
+        distance_threshold: float = 60.0,
+        time_threshold: float = 8.0,
+        max_lost_time: float = 8.0,
+        occlusion_gap_threshold: float = 0.4,
+    ):
         self.distance_threshold = distance_threshold
         self.time_threshold = time_threshold
         self.max_lost_time = max_lost_time
+        self.occlusion_gap_threshold = float(occlusion_gap_threshold)
         self.person_states: Dict[int, PersonState] = {}
         self.on_loitering_alert = None  # Callback (dict) -> None
 
@@ -55,10 +62,10 @@ class LoiteringDetector:
             prev_x, prev_y = state.current_pos
             dt = current_time - state.last_update_time
 
-            # If track was interrupted/occluded for a short duration (> 0.4s),
-            # adjust start_time so unobserved gap is not counted as active presence,
-            # while fully preserving previously accumulated dwell time.
-            if dt > 0.4:
+            # If track was interrupted/occluded longer than occlusion_gap_threshold
+            # (scaled with AI FPS so low-FPS shop mode does not pause dwell time),
+            # shift start_time forward to exclude the unobserved gap.
+            if dt > self.occlusion_gap_threshold:
                 unobserved_gap = dt - 0.04
                 state.start_time += unobserved_gap
 
@@ -130,6 +137,7 @@ class LoiteringDetector:
                 "dwell_time": round(dwell_time, 1),
                 "displacement": round(displacement, 1),
                 "speed": state.speed,
+                "speed_unit": "px/s",
                 "is_loitering": is_loitering,
                 "alert_triggered": state.alert_triggered,
                 "trajectory": list(state.trajectory)

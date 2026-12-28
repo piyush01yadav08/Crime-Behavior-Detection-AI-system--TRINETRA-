@@ -52,17 +52,33 @@ class CameraService {
   }
 
   async updateCameraStatus(id, newStatus) {
+    return this.updateCamera(id, { status: newStatus });
+  }
+
+  async updateCamera(id, updateData) {
+    let updated = null;
     try {
-      await api.patch(`/cameras/${id}/`, { status: newStatus });
+      updated = await api.patch(`/cameras/${id}/`, updateData);
     } catch (e) {
       // offline / mock fallback
     }
     const camera = camerasCache.find((c) => c.id === id);
     if (camera) {
-      camera.status = newStatus;
+      Object.assign(camera, updateData, updated || {});
       this._notifyListeners();
     }
-    return Promise.resolve(camera);
+    return Promise.resolve(camera || updated);
+  }
+
+  async deleteCamera(id) {
+    try {
+      await api.delete(`/cameras/${id}/`);
+    } catch (e) {
+      // fallback
+    }
+    camerasCache = camerasCache.filter((c) => c.id !== id);
+    this._notifyListeners();
+    return Promise.resolve({ success: true, id });
   }
 
   async addCamera(cameraData) {

@@ -1,18 +1,21 @@
 import React, { useState, useEffect } from "react";
-import { ACTIVITY_FEED } from "../../data/activity";
 import { alertService } from "../../services/alertService";
 import { streamService } from "../../services/streamService";
 
 export function LiveActivityFeed({ onSelectEvent = null }) {
-  const [feedEvents, setFeedEvents] = useState(ACTIVITY_FEED);
+  const [feedEvents, setFeedEvents] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     let isMounted = true;
 
     const syncFeed = async () => {
       try {
-        const liveAlerts = await alertService.getAlerts();
-        const telemetry = await streamService.getTelemetry();
+        const [liveAlerts, dbActivity, telemetry] = await Promise.all([
+          alertService.getAlerts().catch(() => []),
+          alertService.getActivity({ limit: 25 }).catch(() => []),
+          streamService.getTelemetry().catch(() => null),
+        ]);
 
         if (!isMounted) return;
 
@@ -34,39 +37,36 @@ export function LiveActivityFeed({ onSelectEvent = null }) {
           });
         }
 
-        // Map live alerts to feed events
-        if (Array.isArray(liveAlerts)) {
-          liveAlerts.forEach((a) => {
-            liveEvents.push({
-              id: `alert-feed-${a.id}`,
-              time: a.timeFormatted || a.timestamp || "Now",
-              camera: a.camera || "CAM-02",
-              cameraName: a.cameraName || a.camera,
-              eventType: a.behavior || "Surveillance Anomaly",
-              description: a.description || "",
-              riskLevel: a.severity || "MEDIUM",
-              riskScore: a.riskScore || 60,
-              personId: a.personId || "N/A",
-              isLiveSync: true,
-            });
-          });
-        }
+        // Map database activity logs
+        const dbEvents = (Array.isArray(dbActivity) ? dbActivity : []).map((item) => ({
+          id: item.id,
+          time: item.time || item.timestamp || "Now",
+          camera: item.camera || item.cameraId || "CAM-02",
+          cameraName: item.cameraName || item.camera || "CAM-02",
+          eventType: item.eventType || item.event_type || "Surveillance Anomaly",
+          description: item.description || item.message || "",
+          riskLevel: item.riskLevel || item.risk_level || "LOW",
+          riskScore: item.riskScore || item.risk_score || 30,
+          personId: item.personId || item.person_id || "N/A",
+          isLiveSync: false,
+        }));
 
-        // Merge: live events at top, then unique fallback activity items
+        // Merge: live events at top, then unique db activity items
         const seenIds = new Set();
         const merged = [];
 
-        for (const item of [...liveEvents, ...ACTIVITY_FEED]) {
-          const key = `${item.camera}-${item.eventType}-${item.time}`;
+        for (const item of [...liveEvents, ...dbEvents]) {
+          const key = item.id || `${item.camera}-${item.eventType}-${item.time}`;
           if (!seenIds.has(key)) {
             seenIds.add(key);
             merged.push(item);
           }
         }
 
-        setFeedEvents(merged.slice(0, 20));
+        setFeedEvents(merged.slice(0, 25));
+        setIsLoading(false);
       } catch (e) {
-        // Fall back gracefully
+        setIsLoading(false);
       }
     };
 

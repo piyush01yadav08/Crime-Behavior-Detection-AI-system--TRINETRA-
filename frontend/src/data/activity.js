@@ -82,7 +82,7 @@ export const ACTIVITY_FEED = [
     camera: "CAM-03",
     cameraName: "Reception",
     eventType: "Visitor Badge Verification",
-    description: "DeepSORT linked TRK-099 successfully logged with security badge #881.",
+    description: "Tracker linked TRK-099 successfully logged with security badge #881.",
     riskLevel: "LOW",
     riskScore: 18,
     personId: "TRK-099",

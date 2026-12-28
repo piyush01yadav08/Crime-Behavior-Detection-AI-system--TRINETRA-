@@ -1,0 +1,38 @@
+{
+  "backend_setup_seconds": 10.7406,
+  "model_init_seconds": 24.1912,
+  "model_warmup_seconds": 7.3568,
+  "avg_inference_ms": 178.09,
+  "avg_tracking_ms": 1.09,
+  "avg_behavior_ms": 0.13,
+  "avg_annotation_ms": 5.65,
+  "avg_jpeg_encode_ms": 2.68,
+  "total_per_frame_processing_ms": 187.64,
+  "max_theoretical_fps": 5.33,
+  "avg_sim_frame_acq_ms": 0.385,
+  "physical_cam_connected": false,
+  "physical_cam_warmup_seconds": 3.032,
+  "avg_webcam_frame_acq_ms": null,
+  "simulated_mode": {
+    "mode": "simulated",
+    "time_to_first_frame_s": 0.713,
+    "total_frames_received": 32,
+    "total_test_duration_s": 8.06,
+    "delivered_fps": 4.22,
+    "avg_latency_ms": 243.8,
+    "max_latency_ms": 706.6,
+    "cpu_percent": 214.1,
+    "ram_mb": 520.92
+  },
+  "webcam_mode": {
+    "mode": "webcam",
+    "time_to_first_frame_s": 0.32,
+    "total_frames_received": 33,
+    "total_test_duration_s": 8.23,
+    "delivered_fps": 4.05,
+    "avg_latency_ms": 241.1,
+    "max_latency_ms": 581.7,
+    "cpu_percent": 202.4,
+    "ram_mb": 534.79
+  }
+}

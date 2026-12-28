@@ -1,0 +1,26 @@
+{
+  "simulated_optimized": {
+    "mode": "simulated",
+    "time_to_first_frame_s": 0.092,
+    "total_frames_received": 188,
+    "displayed_fps": 23.63,
+    "ai_inference_fps": 0.0,
+    "ai_latency_ms": 0.0,
+    "avg_frame_latency_ms": 19.2,
+    "max_frame_latency_ms": 100.2,
+    "cpu_percent": 120.0,
+    "ram_mb": 307.52
+  },
+  "webcam_optimized": {
+    "mode": "webcam",
+    "time_to_first_frame_s": 0.0,
+    "total_frames_received": 175,
+    "displayed_fps": 21.75,
+    "ai_inference_fps": 0.0,
+    "ai_latency_ms": 0.0,
+    "avg_frame_latency_ms": 32.5,
+    "max_frame_latency_ms": 381.9,
+    "cpu_percent": 147.8,
+    "ram_mb": 425.77
+  }
+}

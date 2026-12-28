@@ -14,19 +14,16 @@ export function DetectionsPanel({ camera }) {
   const isLiveHardwareCam = camera?.id === "CAM-02";
 
   useEffect(() => {
-    if (!isLiveHardwareCam) {
-      setTelemetry(null);
-      return;
-    }
+    if (!isLiveHardwareCam) return;
 
     let isMounted = true;
     const fetchTelemetry = async () => {
       try {
-        const data = await streamService.getTelemetry();
+        const data = await streamService.getTelemetry(camera?.id);
         if (isMounted && data) {
           setTelemetry(data);
         }
-      } catch (e) {
+      } catch {
         // fallback
       }
     };
@@ -40,11 +37,11 @@ export function DetectionsPanel({ camera }) {
   }, [isLiveHardwareCam, camera?.id]);
 
   const defaultDetections = camera?.detections || {
-    vehicles: 12,
-    pedestrians: 8,
-    helmetViolations: 1,
+    vehicles: 0,
+    pedestrians: 0,
+    helmetViolations: 0,
     suspiciousActivity: 0,
-    trackedPersons: 6,
+    trackedPersons: 0,
     restrictedViolations: 0,
   };
 
@@ -53,8 +50,8 @@ export function DetectionsPanel({ camera }) {
     pedestrians: isLiveHardwareCam && telemetry ? (telemetry.detectedPersons ?? 0) : defaultDetections.pedestrians,
     helmetViolations: defaultDetections.helmetViolations,
     suspiciousActivity: isLiveHardwareCam && telemetry ? (telemetry.suspiciousActivity ?? 0) : defaultDetections.suspiciousActivity,
-    loiteringCount: isLiveHardwareCam && telemetry ? (telemetry.loiteringPersons ?? 0) : (defaultDetections.loiteringCount ?? 1),
-    trackedPersons: isLiveHardwareCam && telemetry ? (telemetry.trackedPersons ?? 0) : (defaultDetections.trackedPersons || 6),
+    loiteringCount: isLiveHardwareCam && telemetry ? (telemetry.loiteringPersons ?? 0) : (defaultDetections.loiteringCount ?? 0),
+    trackedPersons: isLiveHardwareCam && telemetry ? (telemetry.trackedPersons ?? 0) : (defaultDetections.trackedPersons || 0),
     cumulativeTracked: isLiveHardwareCam && telemetry ? (telemetry.cumulativeTrackedPersons ?? 0) : null,
     restrictedViolations: defaultDetections.restrictedViolations || 0,
   };

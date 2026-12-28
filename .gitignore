@@ -14,8 +14,9 @@ build/
 
 # Local Environment Variables & Secrets
 .env
+frontend/.env
 
-# Local Databases & Logs
+# Local Databases, Media & Logs
 *.db
 *.db-wal
 *.db-shm
@@ -23,6 +24,9 @@ build/
 *.part
 *.tmp
 test_cam.jpg
+backend/media/
+backend/staticfiles/
+scripts/diagnostics/output/
 
 # Node dependencies & builds
 node_modules/

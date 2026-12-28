@@ -184,6 +184,26 @@ class ActivityLogListAPIView(APIView):
             query = query.filter(camera=camera_filter)
         return Response([a.to_dict() for a in query[:limit]])
 
+    def post(self, request):
+        data = request.data or {}
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%S")
+        now_time = time.strftime("%I:%M %p")
+        act_id = data.get("id") or f"act-{uuid.uuid4().hex[:6]}"
+        log = ActivityLog.objects.create(
+            id=act_id,
+            time=data.get("time") or now_time,
+            timestamp=data.get("timestamp") or now_iso,
+            camera=data.get("camera", "CAM-02"),
+            camera_name=data.get("cameraName", "Live Feed"),
+            event_type=data.get("eventType") or data.get("event_type", "Surveillance Observation"),
+            description=data.get("description", ""),
+            risk_level=data.get("riskLevel") or data.get("risk_level", "LOW"),
+            risk_score=int(data.get("riskScore") or data.get("risk_score", 20)),
+            person_id=data.get("personId") or data.get("person_id", "SYS-AUTO"),
+            icon_type=data.get("iconType") or data.get("icon_type", "check"),
+        )
+        return Response(log.to_dict(), status=status.HTTP_201_CREATED)
+
 
 class SystemSettingAPIView(APIView):
     def get(self, request):

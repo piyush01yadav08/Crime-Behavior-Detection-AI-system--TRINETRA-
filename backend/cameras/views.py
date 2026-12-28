@@ -40,6 +40,8 @@ class CameraListCreateAPIView(APIView):
                 "type": data.get("type", "Outdoor Bullet Fixed"),
                 "uptime": data.get("uptime", "100%"),
                 "loitering_enabled": bool(data.get("loiteringEnabled", True)),
+                "ai_enabled": bool(data.get("aiEnabled", True)),
+                "stream_url": str(data.get("streamUrl") or data.get("stream_url") or "").strip(),
                 "preview_type": data.get("previewType", "gate"),
                 "featured": bool(data.get("featured", False)),
                 "detections": data.get("detections") or {
@@ -72,12 +74,39 @@ class CameraDetailAPIView(APIView):
                 cam.is_live = data["status"] != "OFFLINE"
             if "loiteringEnabled" in data:
                 cam.loitering_enabled = bool(data["loiteringEnabled"])
+            if "aiEnabled" in data:
+                cam.ai_enabled = bool(data["aiEnabled"])
+            if "streamUrl" in data or "stream_url" in data:
+                cam.stream_url = str(data.get("streamUrl") if "streamUrl" in data else data.get("stream_url") or "").strip()
+            if "name" in data:
+                cam.name = data["name"]
+            if "shortName" in data:
+                cam.short_name = data["shortName"]
+            if "location" in data:
+                cam.location = data["location"]
+            if "zone" in data:
+                cam.zone = data["zone"]
+            if "previewType" in data:
+                cam.preview_type = data["previewType"]
             if "detections" in data and isinstance(data["detections"], dict):
                 current = cam.detections or {}
                 current.update(data["detections"])
                 cam.detections = current
             cam.save()
             return Response(cam.to_dict())
+        except Camera.DoesNotExist:
+            return Response({"error": f"Camera {camera_id} not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    def delete(self, request, camera_id):
+        try:
+            cam = Camera.objects.get(id=camera_id)
+            if request.query_params.get("permanent") == "true":
+                cam.delete()
+                return Response({"status": "deleted", "id": camera_id}, status=status.HTTP_200_OK)
+            cam.status = "OFFLINE"
+            cam.is_live = False
+            cam.save()
+            return Response({"status": "deactivated", "id": camera_id}, status=status.HTTP_200_OK)
         except Camera.DoesNotExist:
             return Response({"error": f"Camera {camera_id} not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -137,5 +166,36 @@ class TrackedPersonDetailAPIView(APIView):
         try:
             person = TrackedPerson.objects.get(tracking_id=tracking_id)
             return Response(person.to_dict())
+        except TrackedPerson.DoesNotExist:
+            return Response({"error": f"Tracked person {tracking_id} not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    def patch(self, request, tracking_id):
+        try:
+            person = TrackedPerson.objects.get(tracking_id=tracking_id)
+            data = request.data or {}
+            for field in [
+                "label", "status", "risk_level", "risk_score", "last_seen_camera",
+                "last_seen_location", "last_seen_time", "speed", "heading", "dwell_time",
+                "appearance", "detection_confidence"
+            ]:
+                camel = "".join(word.capitalize() if i > 0 else word for i, word in enumerate(field.split("_")))
+                if camel in data:
+                    setattr(person, field, data[camel])
+                elif field in data:
+                    setattr(person, field, data[field])
+            if "trajectoryPath" in data:
+                person.trajectory_path = data["trajectoryPath"]
+            if "associatedAlerts" in data:
+                person.associated_alerts = data["associatedAlerts"]
+            person.save()
+            return Response(person.to_dict())
+        except TrackedPerson.DoesNotExist:
+            return Response({"error": f"Tracked person {tracking_id} not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    def delete(self, request, tracking_id):
+        try:
+            person = TrackedPerson.objects.get(tracking_id=tracking_id)
+            person.delete()
+            return Response({"status": "deleted", "id": tracking_id}, status=status.HTTP_200_OK)
         except TrackedPerson.DoesNotExist:
             return Response({"error": f"Tracked person {tracking_id} not found"}, status=status.HTTP_404_NOT_FOUND)

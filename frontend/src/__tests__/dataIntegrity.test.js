@@ -52,7 +52,7 @@ describe("Frontend Mock Data Integrity", () => {
     });
   });
 
-  test("PERSONS_DATA DeepSORT subjects have trajectory history", () => {
+  test("PERSONS_DATA tracked subjects have trajectory history", () => {
     assert(Array.isArray(PERSONS_DATA) && PERSONS_DATA.length > 0);
     PERSONS_DATA.forEach((person) => {
       assert(person.id.startsWith("TRK-"));

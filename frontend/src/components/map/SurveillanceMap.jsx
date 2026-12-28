@@ -88,12 +88,12 @@ export function SurveillanceMap({
               animation: ${isAlert ? "ping 1.2s cubic-bezier(0, 0, 0.2, 1) infinite" : "none"};
             "></div>
             <div style="
-              width: 24px;
-              height: 24px;
+              width: ${isSelected ? 28 : 24}px;
+              height: ${isSelected ? 28 : 24}px;
               border-radius: 50%;
-              background: #091122;
-              border: 2px solid ${pinColor};
-              box-shadow: 0 0 12px ${pinColor};
+              background: ${isSelected ? "#0f2342" : "#091122"};
+              border: ${isSelected ? 3 : 2}px solid ${pinColor};
+              box-shadow: 0 0 ${isSelected ? 20 : 12}px ${pinColor};
               display: flex;
               align-items: center;
               justify-content: center;
@@ -101,7 +101,7 @@ export function SurveillanceMap({
               font-size: 10px;
               font-family: monospace;
               font-weight: bold;
-              z-index: 2;
+              z-index: ${isSelected ? 5 : 2};
             ">
               ${cam.id.replace("CAM-", "")}
             </div>

@@ -2,25 +2,25 @@ import os
 import sys
 
 # Ensure backend root and project root are in sys.path
-backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-project_root = os.path.abspath(os.path.join(backend_dir, ".."))
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+backend_dir = os.path.join(project_root, "backend")
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "trinetra_backend.settings")
+os.environ["DJANGO_SETTINGS_MODULE"] = "trinetra_backend.test_settings"
 import django
 django.setup()
 
 import unittest
 import numpy as np
 import time
-from ai_engine.human_detector import HumanDetector
-from ai_engine.tracker import PersonTracker
-from ai_engine.loitering_detector import LoiteringDetector
-from ai_engine.behavior_analyzer import BehaviorAnalyzer
-from ai_engine.zone_monitor import ZoneMonitor, RestrictedZone, VirtualTripwire
+from ai_engine.detection.human_detector import HumanDetector
+from ai_engine.tracking.tracker import PersonTracker
+from ai_engine.behavior.loitering_detector import LoiteringDetector
+from ai_engine.behavior.behavior_analyzer import BehaviorAnalyzer
+from ai_engine.behavior.zone_monitor import ZoneMonitor, RestrictedZone, VirtualTripwire
 from surveillance.services.ai_engine_service import AIEngineService
 
 class TestAIEngine(unittest.TestCase):
@@ -171,16 +171,24 @@ class TestAIEngine(unittest.TestCase):
         breaches = []
         monitor.on_breach_alert = lambda b: breaches.append(b)
 
-        # Tripwire at y=410, from x=50 to 590
-        # Subject moves from y=390 to y=430 (crossing y=410)
+        # Tripwire is normalized at y=0.85 (~408 on 640x480, ~306 on 640x360)
         track_before = [{"track_id": 301, "center": (200, 390), "bbox": [180, 350, 220, 430]}]
-        monitor.update(track_before)
+        monitor.update(track_before, frame_size=(640, 480))
 
         track_after = [{"track_id": 301, "center": (200, 430), "bbox": [180, 390, 220, 470]}]
-        breach_events = monitor.update(track_after)
+        monitor.update(track_after, frame_size=(640, 480))
 
-        self.assertGreaterEqual(len(breaches), 1, "Tripwire crossing must trigger breach event")
+        self.assertGreaterEqual(len(breaches), 1, "Tripwire crossing must trigger breach event on 640x480")
         self.assertEqual(breaches[0]["type"], "TRIPWIRE_BREACH")
+
+        # Also verify resolution independence on 640x360 (tripwire at y=306)
+        monitor_360 = ZoneMonitor()
+        breaches_360 = []
+        monitor_360.on_breach_alert = lambda b: breaches_360.append(b)
+        monitor_360.update([{"track_id": 302, "center": (200, 290), "bbox": [180, 250, 220, 330]}], frame_size=(640, 360))
+        monitor_360.update([{"track_id": 302, "center": (200, 325), "bbox": [180, 285, 220, 355]}], frame_size=(640, 360))
+        self.assertGreaterEqual(len(breaches_360), 1, "Tripwire crossing must trigger breach event on 640x360")
+        self.assertEqual(breaches_360[0]["type"], "TRIPWIRE_BREACH")
 
     def test_tracker_empty_frames(self):
         tracker = PersonTracker()
@@ -336,6 +344,115 @@ class TestAIEngine(unittest.TestCase):
         self.assertEqual(len(ctx1.tracker.tracks), 0)
         # CAM-40 must retain its track undisturbed
         self.assertGreaterEqual(len(ctx2.tracker.tracks), 1)
+
+    def test_behavior_running_detection(self):
+        from ai_engine.utils.constants import BEHAVIOR_RUNNING
+        analyzer = BehaviorAnalyzer(run_duration_thresh=0.35)
+        events = []
+
+        # Subject moves rapidly rightward across several updates spanning > 0.35s
+        x = 50
+        for _ in range(7):
+            tracks = [{"track_id": 201, "center": (x, 220), "bbox": [x - 20, 160, x + 20, 280]}]
+            events.extend(analyzer.update(tracks, camera_id="CAM-RUN", frame_size=(640, 480)))
+            x += 22
+            time.sleep(0.08)
+
+        self.assertTrue(any(e["behavior"] == BEHAVIOR_RUNNING for e in events),
+                        f"Expected running event, got: {events}")
+        annotated = analyzer.annotate_frame(self.frame.copy())
+        self.assertIsNotNone(annotated)
+
+    def test_behavior_fight_detection(self):
+        from ai_engine.utils.constants import BEHAVIOR_FIGHT
+        analyzer = BehaviorAnalyzer(fight_duration_thresh=0.25)
+        events = []
+
+        # Two overlapping subjects with rapid back-and-forth grappling motion
+        for step in range(8):
+            offset = 10 if step % 2 == 0 else -10
+            tracks = [
+                {"track_id": 301, "center": (250 + offset, 220), "bbox": [225 + offset, 150, 275 + offset, 290]},
+                {"track_id": 302, "center": (268 - offset, 220), "bbox": [243 - offset, 150, 293 - offset, 290]},
+            ]
+            events.extend(analyzer.update(tracks, camera_id="CAM-FIGHT", frame_size=(640, 480)))
+            time.sleep(0.06)
+
+        self.assertTrue(any(e["behavior"] == BEHAVIOR_FIGHT for e in events),
+                        f"Expected fight event, got: {events}")
+        self.assertTrue(len(analyzer.active_fight_pairs) >= 1)
+
+    def test_behavior_chase_directed_vs_parallel(self):
+        from ai_engine.utils.constants import BEHAVIOR_PURSUIT
+        # Positive: chaser (402) behind runner (401), both sprinting right -> heading toward target
+        chase_analyzer = BehaviorAnalyzer()
+        chase_events = []
+        for step in range(5):
+            dx = step * 25
+            tracks = [
+                {"track_id": 401, "center": (260 + dx, 240), "bbox": [240 + dx, 180, 280 + dx, 300]},
+                {"track_id": 402, "center": (170 + dx, 240), "bbox": [150 + dx, 180, 190 + dx, 300]},
+            ]
+            chase_events.extend(chase_analyzer.update(tracks, camera_id="CAM-CHASE", frame_size=(640, 480)))
+            time.sleep(0.06)
+
+        self.assertTrue(any(e["behavior"] == BEHAVIOR_PURSUIT for e in chase_events),
+                        f"Expected pursuit event for directed chase, got: {chase_events}")
+
+        # Negative: two joggers side-by-side vertically separated -> NOT chasing toward each other
+        parallel_analyzer = BehaviorAnalyzer()
+        parallel_events = []
+        for step in range(5):
+            dx = step * 25
+            tracks = [
+                {"track_id": 501, "center": (200 + dx, 120), "bbox": [180 + dx, 60, 220 + dx, 180]},
+                {"track_id": 502, "center": (200 + dx, 290), "bbox": [180 + dx, 230, 220 + dx, 350]},
+            ]
+            parallel_events.extend(parallel_analyzer.update(tracks, camera_id="CAM-PAR", frame_size=(640, 480)))
+            time.sleep(0.06)
+
+        self.assertFalse(any(e["behavior"] == BEHAVIOR_PURSUIT for e in parallel_events),
+                         f"Side-by-side joggers should not trigger chase: {parallel_events}")
+
+    def test_zone_monitor_foot_point_and_custom_zone(self):
+        zm = ZoneMonitor(frame_size=(640, 480))
+        zm.add_zone("ZONE-VAULT", [(0.5, 0.5), (0.9, 0.5), (0.9, 0.9), (0.5, 0.9)], name="Vault", normalized=True)
+        # Foot bottom-center is inside Vault (400, 320), even though upper bbox extends above zone
+        tracks = [{"track_id": 601, "center": (400, 220), "bbox": [380, 120, 420, 320]}]
+        breaches = zm.update(tracks, camera_id="CAM-VAULT", frame_size=(640, 480))
+        self.assertTrue(any(b["zone_id"] == "ZONE-VAULT" for b in breaches))
+        self.assertTrue(zm.remove_zone("ZONE-VAULT"))
+        self.assertNotIn("ZONE-VAULT", zm.zones)
+
+    def test_weapon_detector_coco_only_and_alert_cooldown(self):
+        from ai_engine.detection.weapon_detector import WeaponDetector
+        from ai_engine.utils.constants import BEHAVIOR_WEAPON
+
+        emitted = []
+        wd = WeaponDetector(model_path="", conf_thresh=0.55, cooldown_seconds=10.0)
+        wd.on_weapon_alert = lambda evt: emitted.append(evt)
+
+        status = wd.get_status_info()
+        self.assertEqual(status["status"], "coco_only")
+        self.assertFalse(status["firearmDetectionAvailable"])
+
+        tracks = [{"track_id": 701, "bbox": [180, 120, 280, 340], "center": (230, 230)}]
+        coco_weapons = [{"bbox": [240, 200, 270, 240], "confidence": 0.78, "label": "knife", "category": "weapon", "source": "coco"}]
+
+        first = wd.detect(self.frame, coco_weapons=coco_weapons, tracks=tracks, camera_id="CAM-WPN")
+        self.assertEqual(len(first), 1)
+        self.assertEqual(first[0]["associated_track_id"], 701)
+        self.assertEqual(len(emitted), 1)
+        self.assertEqual(emitted[0]["behavior"], BEHAVIOR_WEAPON)
+        self.assertEqual(emitted[0]["severity"], "CRITICAL")
+
+        # Repeat immediately -> suppressed by cooldown
+        second = wd.detect(self.frame, coco_weapons=coco_weapons, tracks=tracks, camera_id="CAM-WPN")
+        self.assertEqual(len(second), 1)
+        self.assertEqual(len(emitted), 1)
+
+        annotated = wd.annotate_frame(self.frame.copy(), first)
+        self.assertIsNotNone(annotated)
 
 
 if __name__ == "__main__":

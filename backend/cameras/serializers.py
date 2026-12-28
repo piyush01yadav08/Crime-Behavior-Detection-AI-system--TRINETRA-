@@ -5,6 +5,8 @@ class CameraSerializer(serializers.ModelSerializer):
     shortName = serializers.CharField(source="short_name", required=False)
     isLive = serializers.BooleanField(source="is_live", required=False)
     loiteringEnabled = serializers.BooleanField(source="loitering_enabled", required=False)
+    aiEnabled = serializers.BooleanField(source="ai_enabled", required=False)
+    streamUrl = serializers.CharField(source="stream_url", required=False, allow_blank=True)
     previewType = serializers.CharField(source="preview_type", required=False)
     coordinates = serializers.SerializerMethodField()
 
@@ -29,6 +31,8 @@ class CameraSerializer(serializers.ModelSerializer):
             "type",
             "uptime",
             "loiteringEnabled",
+            "aiEnabled",
+            "streamUrl",
             "previewType",
             "featured",
             "detections",

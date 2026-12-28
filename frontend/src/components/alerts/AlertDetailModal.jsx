@@ -3,17 +3,11 @@ import Modal from "../ui/Modal";
 import Button from "../ui/Button";
 import Badge, { RiskScoreBadge } from "../ui/Badge";
 import CameraStreamView from "../camera/CameraStreamView";
-import { CAMERAS_DATA } from "../../data/cameras";
+import { BACKEND_ORIGIN } from "../../services/api";
 import {
   ShieldAlert,
-  Clock,
-  MapPin,
-  Camera,
   CheckCircle,
   AlertTriangle,
-  Send,
-  FileCheck,
-  UserCheck,
 } from "lucide-react";
 
 export function AlertDetailModal({
@@ -21,13 +15,31 @@ export function AlertDetailModal({
   onClose,
   alert,
   onStatusChange,
+  cameras = [],
 }) {
   const [operatorNotes, setOperatorNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showLive, setShowLive] = useState(false);
 
   if (!alert) return null;
 
-  const cameraObj = CAMERAS_DATA.find((c) => c.id === alert.camera) || CAMERAS_DATA[0];
+  const hasSnapshot = Boolean(alert.snapshotUrl);
+  const snapshotSrc = hasSnapshot
+    ? alert.snapshotUrl.startsWith("http")
+      ? alert.snapshotUrl
+      : `${BACKEND_ORIGIN}${alert.snapshotUrl}`
+    : "";
+
+  const cameraObj =
+    cameras.find((c) => c.id === alert.camera) || {
+      id: alert.camera,
+      name: alert.cameraName || alert.camera,
+      location: alert.location || "Monitored Zone",
+      status: "NORMAL",
+      isLive: true,
+      fps: 30,
+      resolution: "1920 x 1080",
+    };
 
   const handleAction = (newStatus) => {
     setIsSubmitting(true);
@@ -107,15 +119,34 @@ export function AlertDetailModal({
 
         {/* Top Grid: Snapshot & Telemetry */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-          {/* Left: CCTV Snapshot Preview */}
+          {/* Left: Saved Evidence Snapshot / Live Feed Toggle */}
           <div className="md:col-span-7 space-y-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Forensic Incident Stream Snapshot
-            </span>
-            <div className="aspect-video rounded-xl overflow-hidden border border-cyan-500/40 relative shadow-lg">
-              <CameraStreamView camera={cameraObj} isFocused={true} />
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                {hasSnapshot && !showLive ? "Saved Forensic Evidence Snapshot" : "Camera Stream Feed"}
+              </span>
+              {hasSnapshot && (
+                <button
+                  type="button"
+                  onClick={() => setShowLive((v) => !v)}
+                  className="text-[10px] font-mono text-cyan-400 hover:text-cyan-300 underline"
+                >
+                  {showLive ? "View Saved Snapshot" : "Switch to Live Feed"}
+                </button>
+              )}
+            </div>
+            <div className="aspect-video rounded-xl overflow-hidden border border-cyan-500/40 relative shadow-lg bg-[#050811]">
+              {hasSnapshot && !showLive ? (
+                <img
+                  src={snapshotSrc}
+                  alt={`Forensic snapshot for ${alert.id}`}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <CameraStreamView camera={cameraObj} isFocused={true} />
+              )}
               <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/80 font-mono text-[10px] text-cyan-300 border border-white/10">
-                FRAME CAPTURE @ {alert.timeFormatted}
+                {hasSnapshot && !showLive ? `EVIDENCE CAPTURE @ ${alert.timeFormatted}` : `LIVE STREAM • ${alert.camera}`}
               </div>
             </div>
           </div>
@@ -168,7 +199,7 @@ export function AlertDetailModal({
 
               {alert.personId && (
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-slate-400">DeepSORT ID:</span>
+                  <span className="text-xs text-slate-400">Track ID:</span>
                   <span className="text-xs font-mono font-bold text-cyan-400">
                     {alert.personId}
                   </span>

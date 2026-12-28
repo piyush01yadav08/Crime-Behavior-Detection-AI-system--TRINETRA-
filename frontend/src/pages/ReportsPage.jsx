@@ -1,8 +1,9 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Tabs from "../components/ui/Tabs";
 import Button from "../components/ui/Button";
 import Modal from "../components/ui/Modal";
 import Badge from "../components/ui/Badge";
+import { analyticsService } from "../services/analyticsService";
 import {
   FileText,
   Download,
@@ -21,75 +22,21 @@ export function ReportsPage() {
   const [selectedReport, setSelectedReport] = useState(null);
   const [isGenerateModalOpen, setIsGenerateModalOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState(null);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [reports, setReports] = useState([]);
 
-  // Initial Reports List
-  const [reports, setReports] = useState([
-    {
-      id: "REP-2026-0826",
-      title: "Daily Surveillance & Threat Assessment Summary",
-      type: "Daily Summary",
-      generatedDate: "2026-08-26 22:30",
-      author: "Piyush Yadav (Admin)",
-      totalIncidents: 28,
-      criticalEvents: 3,
-      avgRiskScore: 42,
-      summaryText: "Comprehensive 24-hour surveillance audit across all 12 monitored nodes. Peak anomaly density occurred at CAM-02 (City Road) and CAM-14 (East Warehouse perimeter). Zero security breaches penetrated interior vaults.",
-      format: "PDF, CSV",
-      fileSize: "2.4 MB",
-    },
-    {
-      id: "REP-2026-0825",
-      title: "Perimeter Intrusion & Fence Security Audit",
-      type: "Incident Reports",
-      generatedDate: "2026-08-25 18:00",
-      author: "Autonomous AI Engine",
-      totalIncidents: 14,
-      criticalEvents: 2,
-      avgRiskScore: 68,
-      summaryText: "Detailed forensic review of tripwire breaches along the southern perimeter garden fence line. Recommended nighttime auxiliary floodlight activation.",
-      format: "PDF",
-      fileSize: "1.8 MB",
-    },
-    {
-      id: "REP-2026-0824",
-      title: "Camera Uptime & Optical Transmission Health Audit",
-      type: "Camera Reports",
-      generatedDate: "2026-08-24 09:15",
-      author: "SysAdmin Bot",
-      totalIncidents: 6,
-      criticalEvents: 0,
-      avgRiskScore: 24,
-      summaryText: "Diagnostic evaluation of 12 RTSP video channels. CAM-21 Substation Gate noted for intermittent packet degradation requiring PoE port reboot.",
-      format: "CSV, JSON",
-      fileSize: "840 KB",
-    },
-    {
-      id: "REP-2026-0822",
-      title: "Behavioral Vector Analysis: Confrontation & Loitering",
-      type: "Behavior Reports",
-      generatedDate: "2026-08-22 23:59",
-      author: "Piyush Yadav (Admin)",
-      totalIncidents: 42,
-      criticalEvents: 5,
-      avgRiskScore: 61,
-      summaryText: "Bi-weekly comparative evaluation of aggressive human motion trajectories vs baseline pedestrian flow. Identified 3 clusters of prolonged dwell time in Wing C corridor.",
-      format: "PDF, CSV",
-      fileSize: "4.1 MB",
-    },
-    {
-      id: "REP-2026-0820",
-      title: "Quarterly Risk Matrix & Threat Heatmap",
-      type: "Risk Reports",
-      generatedDate: "2026-08-20 12:00",
-      author: "Lead Safety Officer",
-      totalIncidents: 194,
-      criticalEvents: 18,
-      avgRiskScore: 48,
-      summaryText: "Strategic executive overview of institutional risk levels across public entrances, restricted zones, and vehicle parking terminals.",
-      format: "PDF",
-      fileSize: "6.2 MB",
-    },
-  ]);
+  useEffect(() => {
+    let isMounted = true;
+    analyticsService.getReports().then((data) => {
+      if (isMounted && Array.isArray(data)) {
+        setReports(data);
+      }
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const reportTabs = [
     { id: "all", label: "All Reports", count: reports.length },
@@ -100,41 +47,45 @@ export function ReportsPage() {
     { id: "Risk Reports", label: "Risk Reports" },
   ];
 
+  // Filter reports by active category tab
   const filteredReports =
     activeTab === "all"
       ? reports
       : reports.filter((r) => r.type === activeTab);
 
-  // Simulated Report Generation
+  // Report Generation Form State
   const [newReportType, setNewReportType] = useState("Incident Reports");
   const [newReportDateRange, setNewReportDateRange] = useState("Last 24 Hours");
 
-  const handleCreateReport = () => {
-    const newId = `REP-2026-${Math.floor(1000 + Math.random() * 9000)}`;
-    const newRep = {
-      id: newId,
-      title: `Generated ${newReportType} (${newReportDateRange})`,
-      type: newReportType,
-      generatedDate: "Just now",
-      author: "Piyush Yadav (Current Session)",
-      totalIncidents: 18,
-      criticalEvents: 2,
-      avgRiskScore: 45,
-      summaryText: `Automated intelligence compilation for ${newReportDateRange}. Local simulated data snapshot compiled from active camera nodes and event stream.`,
-      format: "PDF, CSV",
-      fileSize: "1.9 MB",
-    };
-    setReports([newRep, ...reports]);
-    setIsGenerateModalOpen(false);
-    setSelectedReport(newRep);
+  const handleCreateReport = async () => {
+    setIsGenerating(true);
+    try {
+      const created = await analyticsService.generateReport({
+        type: newReportType,
+        timeframe: newReportDateRange,
+        author: "Piyush Yadav (Admin)",
+      });
+      if (created && created.id) {
+        setReports((prev) => [created, ...prev]);
+        setSelectedReport(created);
+      }
+    } catch (err) {
+      console.warn("Report generation error:", err);
+    } finally {
+      setIsGenerating(false);
+      setIsGenerateModalOpen(false);
+    }
   };
 
-  const handleExportSimulated = (format) => {
+  const handleExport = async (format) => {
+    if (!selectedReport) return;
     setIsExporting(true);
-    setTimeout(() => {
-      setIsExporting(false);
-      alert(`[Demo Export] Report ${selectedReport?.id || "REP-2026-0826"} successfully exported as ${format}.`);
-    }, 600);
+    setExportError(null);
+    const result = await analyticsService.exportReport(selectedReport.id, format);
+    if (!result?.ok) {
+      setExportError(result?.error || "Export failed.");
+    }
+    setIsExporting(false);
   };
 
   return (
@@ -174,75 +125,83 @@ export function ReportsPage() {
 
       {/* Reports Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filteredReports.map((report) => (
-          <div
-            key={report.id}
-            className="glass-panel p-5 rounded-2xl border border-[#16274a] space-y-4 hover:border-cyan-500/40 transition-all shadow-xl flex flex-col justify-between"
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-mono font-bold text-cyan-400">
-                  {report.id}
-                </span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-[#0e1933] text-slate-300 border border-[#1a2d52]">
-                  {report.type}
-                </span>
-              </div>
-
-              <h3 className="text-sm font-bold text-white leading-snug">
-                {report.title}
-              </h3>
-
-              <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed">
-                {report.summaryText}
-              </p>
-            </div>
-
-            <div className="space-y-3 pt-3 border-t border-[#142340]">
-              <div className="grid grid-cols-3 gap-2 text-center text-xs font-mono">
-                <div className="p-2 rounded-lg bg-[#070d1c] border border-[#132039]">
-                  <span className="text-[10px] text-slate-500 block">EVENTS</span>
-                  <span className="font-bold text-white">{report.totalIncidents}</span>
-                </div>
-                <div className="p-2 rounded-lg bg-[#070d1c] border border-[#132039]">
-                  <span className="text-[10px] text-slate-500 block">CRITICAL</span>
-                  <span className="font-bold text-red-400">{report.criticalEvents}</span>
-                </div>
-                <div className="p-2 rounded-lg bg-[#070d1c] border border-[#132039]">
-                  <span className="text-[10px] text-slate-500 block">AVG RISK</span>
-                  <span className="font-bold text-amber-400">{report.avgRiskScore}</span>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                <span>{report.generatedDate}</span>
-                <span className="font-mono">{report.fileSize}</span>
-              </div>
-
-              <div className="flex items-center gap-2 pt-1">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="flex-1 text-xs"
-                  onClick={() => setSelectedReport(report)}
-                  icon={<Eye className="w-3.5 h-3.5" />}
-                >
-                  View Report
-                </Button>
-                <button
-                  onClick={() => {
-                    setSelectedReport(report);
-                    handleExportSimulated("PDF");
-                  }}
-                  className="p-2 rounded-lg bg-[#0c162c] text-cyan-400 hover:text-white border border-[#192b4d] hover:border-cyan-400 transition-colors"
-                  title="Export PDF"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
+        {filteredReports.length === 0 ? (
+          <div className="col-span-full py-16 text-center text-slate-400 glass-panel rounded-2xl border border-[#16274a]">
+            <FileText className="w-10 h-10 mx-auto text-slate-500 mb-2 opacity-50" />
+            <p className="font-semibold text-white">No reports found</p>
+            <p className="text-xs text-slate-400 mt-1">Generate a new report or select another filter tab.</p>
           </div>
-        ))}
+        ) : (
+          filteredReports.map((report) => (
+            <div
+              key={report.id}
+              className="glass-panel p-5 rounded-2xl border border-[#16274a] space-y-4 hover:border-cyan-500/40 transition-all shadow-xl flex flex-col justify-between"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-[#0f1d3a] text-cyan-300 border border-cyan-500/30">
+                    {report.id}
+                  </span>
+                  <Badge variant="cyan" size="xs">
+                    {report.type}
+                  </Badge>
+                </div>
+
+                <h3 className="text-sm font-bold text-white leading-snug">
+                  {report.title}
+                </h3>
+
+                <p className="text-xs text-slate-300 line-clamp-3 leading-relaxed">
+                  {report.summaryText}
+                </p>
+              </div>
+
+              <div className="space-y-3 pt-3 border-t border-[#142340]">
+                <div className="grid grid-cols-3 gap-2 text-center text-xs font-mono">
+                  <div className="p-2 rounded-lg bg-[#070d1c] border border-[#132039]">
+                    <span className="text-[10px] text-slate-500 block">EVENTS</span>
+                    <span className="font-bold text-white">{report.totalIncidents}</span>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#070d1c] border border-[#132039]">
+                    <span className="text-[10px] text-slate-500 block">CRITICAL</span>
+                    <span className="font-bold text-red-400">{report.criticalEvents}</span>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#070d1c] border border-[#132039]">
+                    <span className="text-[10px] text-slate-500 block">AVG RISK</span>
+                    <span className="font-bold text-amber-400">{report.avgRiskScore}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>{report.generatedDate}</span>
+                  <span className="font-mono">{report.fileSize}</span>
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="flex-1 text-xs"
+                    onClick={() => setSelectedReport(report)}
+                    icon={<Eye className="w-3.5 h-3.5" />}
+                  >
+                    View Report
+                  </Button>
+                  <button
+                    onClick={() => {
+                      setSelectedReport(report);
+                      handleExport("CSV");
+                    }}
+                    className="p-2 rounded-lg bg-[#0c162c] text-cyan-400 hover:text-white border border-[#192b4d] hover:border-cyan-400 transition-colors"
+                    title="Export CSV"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))
+        )}
       </div>
 
       {/* Report Detail Modal */}
@@ -262,18 +221,29 @@ export function ReportsPage() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => handleExportSimulated("CSV")}
+                  onClick={() => handleExport("CSV")}
+                  disabled={isExporting}
                   icon={<FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />}
                 >
-                  Export CSV
+                  {isExporting ? "Exporting..." : "CSV"}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleExport("JSON")}
+                  disabled={isExporting}
+                  icon={<Download className="w-3.5 h-3.5 text-cyan-400" />}
+                >
+                  JSON
                 </Button>
                 <Button
                   variant="primary"
                   size="sm"
-                  onClick={() => handleExportSimulated("PDF")}
-                  icon={<Download className="w-3.5 h-3.5" />}
+                  onClick={() => handleExport("PDF")}
+                  disabled={isExporting}
+                  icon={<FileText className="w-3.5 h-3.5" />}
                 >
-                  Export PDF
+                  {isExporting ? "Exporting..." : "Export PDF"}
                 </Button>
               </div>
             </div>
@@ -292,7 +262,7 @@ export function ReportsPage() {
             <div className="grid grid-cols-3 gap-3 font-mono">
               <div className="p-3 rounded-xl bg-[#070d1c] border border-[#142340]">
                 <span className="text-[10px] text-slate-400 uppercase">Monitored Influx</span>
-                <p className="text-lg font-bold text-white mt-1">1,420 detections</p>
+                <p className="text-lg font-bold text-white mt-1">{selectedReport.totalIncidents} detections</p>
               </div>
               <div className="p-3 rounded-xl bg-[#070d1c] border border-[#142340]">
                 <span className="text-[10px] text-slate-400 uppercase">Risk Index</span>
@@ -300,12 +270,32 @@ export function ReportsPage() {
               </div>
               <div className="p-3 rounded-xl bg-[#070d1c] border border-[#142340]">
                 <span className="text-[10px] text-slate-400 uppercase">Perimeter Status</span>
-                <p className="text-lg font-bold text-emerald-400 mt-1">SECURED</p>
+                <p
+                  className={`text-lg font-bold mt-1 ${
+                    selectedReport.criticalEvents > 0
+                      ? "text-red-400"
+                      : selectedReport.avgRiskScore >= 60
+                      ? "text-amber-400"
+                      : "text-emerald-400"
+                  }`}
+                >
+                  {selectedReport.criticalEvents > 0
+                    ? "CRITICAL"
+                    : selectedReport.avgRiskScore >= 60
+                    ? "ELEVATED"
+                    : "SECURED"}
+                </p>
               </div>
             </div>
 
+            {exportError && (
+              <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-[11px]">
+                {exportError}
+              </div>
+            )}
+
             <div className="p-3 rounded-xl bg-cyan-950/20 border border-cyan-500/30 text-slate-300 text-[11px] leading-relaxed">
-              <strong>Notice:</strong> This report is rendered using the TRINETRA client-side audit generator with local surveillance telemetry. Full automated server-side report compilation will be linked once the Django REST analytics worker is deployed.
+              <strong>Audit Verification:</strong> This report is dynamically generated from real forensic records persisted in the configured TRINETRA database.
             </div>
           </div>
         </Modal>
@@ -316,15 +306,15 @@ export function ReportsPage() {
         isOpen={isGenerateModalOpen}
         onClose={() => setIsGenerateModalOpen(false)}
         title="Generate Custom Surveillance Report"
-        subtitle="Compile situational logs, risk aggregations, and behavioral alerts"
+        subtitle="Compile situational logs, risk aggregations, and behavioral alerts from persistent database"
         maxWidth="max-w-lg"
         footer={
           <div className="flex items-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => setIsGenerateModalOpen(false)}>
               Cancel
             </Button>
-            <Button variant="primary" size="sm" onClick={handleCreateReport}>
-              Generate Report
+            <Button variant="primary" size="sm" onClick={handleCreateReport} disabled={isGenerating}>
+              {isGenerating ? "Compiling..." : "Generate Report"}
             </Button>
           </div>
         }
@@ -370,11 +360,15 @@ export function ReportsPage() {
             <div className="flex items-center gap-3 text-slate-300">
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input type="checkbox" defaultChecked className="accent-cyan-400" />
-                <span>PDF Document</span>
+                <span>CSV Spreadsheet</span>
               </label>
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input type="checkbox" defaultChecked className="accent-cyan-400" />
-                <span>CSV Spreadsheet</span>
+                <span>JSON Archive</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" defaultChecked className="accent-cyan-400" />
+                <span>PDF Report</span>
               </label>
             </div>
           </div>
