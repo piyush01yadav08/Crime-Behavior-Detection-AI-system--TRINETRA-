@@ -2,12 +2,14 @@ import time
 from django.core.management.base import BaseCommand
 from cameras.models import Camera, TrackedPerson
 from alerts.models import Alert, ActivityLog, SystemSetting
+from analytics.models import Report
 from trinetra_backend.seed_data import (
     INITIAL_CAMERAS,
     INITIAL_ALERTS,
     INITIAL_PERSONS,
     INITIAL_ACTIVITY,
     INITIAL_SETTINGS,
+    INITIAL_REPORTS,
 )
 
 class Command(BaseCommand):
@@ -143,9 +145,31 @@ class Command(BaseCommand):
             if created:
                 s_count += 1
 
+        # 6. Reports
+        r_count = 0
+        for rep in INITIAL_REPORTS:
+            _, created = Report.objects.update_or_create(
+                id=rep["id"],
+                defaults={
+                    "title": rep["title"],
+                    "type": rep["type"],
+                    "generated_date": rep["generated_date"],
+                    "author": rep.get("author", "Autonomous AI Engine"),
+                    "total_incidents": rep.get("total_incidents", 0),
+                    "critical_events": rep.get("critical_events", 0),
+                    "avg_risk_score": rep.get("avg_risk_score", 0),
+                    "summary_text": rep.get("summary_text", ""),
+                    "format": rep.get("format", "PDF, CSV"),
+                    "file_size": rep.get("file_size", "1.5 MB"),
+                    "timeframe": rep.get("timeframe", "Last 24 Hours"),
+                }
+            )
+            if created:
+                r_count += 1
+
         self.stdout.write(
             self.style.SUCCESS(
                 f"Successfully seeded database: {c_count} cameras, {a_count} alerts, "
-                f"{p_count} persons, {act_count} activity logs, {s_count} settings."
+                f"{p_count} persons, {act_count} activity logs, {s_count} settings, {r_count} reports."
             )
         )

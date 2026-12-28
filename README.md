@@ -204,7 +204,7 @@ Camera Sources
 - Python
 - OpenCV
 - YOLOv8
-- DeepSORT
+- Kalman Filter + Hungarian IoU Tracker (ByteTrack-style)
 - PyTorch
 - NumPy
 
@@ -248,48 +248,49 @@ Camera Sources
 # 📂 Project Structure
 
 ```text
-trinetra-ai/
-
-├── core/
-│
-├── camera_service/
-│   ├── phone_camera/
-│   ├── cctv_camera/
-│   ├── thermal_camera/
-│
-├── video_processing/
-│
-├── detection_engine/
-│   ├── human_detection/
-│
-├── tracking_engine/
-│
-├── behavior_engine/
-│   ├── aggression_detection/
-│   ├── chase_detection/
-│   ├── loitering_detection/
-│   ├── fall_detection/
-│   ├── crowd_panic_detection/
-│
-├── anomaly_engine/
-│
-├── alert_engine/
-│
-├── analytics_engine/
-│
-├── storage_service/
-│
+Crime-Behavior-Detection-AI-system--TRINETRA-/
+├── ai_engine/
+│   ├── detection/            # YOLOv8 human & vehicle detector
+│   ├── tracking/             # Multi-object tracker
+│   ├── behavior/             # Behavior, loitering & zone analysis
+│   ├── models/               # Pretrained weights (yolov8n.pt, yolov8s.pt)
+│   └── utils/                # Shared constants & mappings
 ├── backend/
-│
-├── web_dashboard/
-│
-├── mobile_app/
-│
-├── ai_models/
-│
-├── datasets/
-│
-└── documentation/
+│   ├── accounts/             # Auth & WebSocket middleware
+│   ├── alerts/               # Alerts, activity logs & settings
+│   ├── analytics/            # Metrics, insights & report exports
+│   ├── cameras/              # Camera CRUD, tracked persons & seed_db
+│   ├── surveillance/         # MJPEG streaming, AI service & WS consumer
+│   ├── trinetra_backend/     # Django settings, ASGI/WSGI & URL routing
+│   ├── Dockerfile
+│   ├── manage.py
+│   └── run.py
+├── frontend/
+│   ├── public/
+│   ├── src/
+│   │   ├── assets/
+│   │   ├── components/       # UI, layout, camera, alerts, map & sphere
+│   │   ├── contexts/
+│   │   ├── data/
+│   │   ├── pages/
+│   │   ├── services/
+│   │   └── __tests__/
+│   ├── Dockerfile
+│   └── nginx.conf
+├── datasets/                 # Local training & evaluation datasets
+├── docs/
+│   └── PRODUCTION.md         # Deployment & operations guide
+├── scripts/
+│   ├── benchmarks/           # Performance profiling scripts & results/
+│   └── diagnostics/          # DB & streaming checks & output/
+├── tests/
+│   ├── ai/                   # AI engine unit tests
+│   └── api/                  # Django API, auth & WebSocket tests
+├── .env.example
+├── .gitignore
+├── docker-compose.yml
+├── README.md
+└── requirements.txt
 ```
 
 ---
@@ -314,7 +315,7 @@ Detect humans using YOLOv8.
 
 ### Step 4
 
-Track detected individuals using DeepSORT.
+Track detected individuals using the Kalman Filter + IoU tracker.
 
 ### Step 5
 

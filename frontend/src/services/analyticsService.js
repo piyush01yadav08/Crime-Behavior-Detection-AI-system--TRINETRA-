@@ -113,6 +113,76 @@ class AnalyticsService {
     }
     return Promise.resolve([...LOCATION_DISTRIBUTION]);
   }
+
+  async getReports(type = "all") {
+    if (!USE_MOCK) {
+      try {
+        const remote = await api.get("/analytics/reports/", { type });
+        if (Array.isArray(remote)) {
+          return remote;
+        }
+      } catch (e) {
+        // Fall back gracefully
+      }
+    }
+    return Promise.resolve([]);
+  }
+
+  async generateReport(reportData = {}) {
+    if (!USE_MOCK) {
+      try {
+        const created = await api.post("/analytics/reports/", reportData);
+        if (created && created.id) {
+          return created;
+        }
+      } catch (e) {
+        // Fall back gracefully
+      }
+    }
+    return null;
+  }
+
+  async exportReport(reportId, format = "csv") {
+    const normalizedFormat = String(format || "csv").toLowerCase();
+    try {
+      const response = await fetch(
+        `${api.baseUrl}/analytics/reports/${reportId}/export/?format=${encodeURIComponent(normalizedFormat)}`
+      );
+      if (response.ok) {
+        const blob = await response.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${reportId}.${normalizedFormat}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+        return { ok: true };
+      }
+      const errBody = await response.json().catch(() => ({}));
+      return {
+        ok: false,
+        error: errBody.error || `Export failed with HTTP ${response.status}`,
+      };
+    } catch (e) {
+      return { ok: false, error: e.message || "Network error during export" };
+    }
+  }
+
+  async getInsights() {
+    if (!USE_MOCK) {
+      try {
+        const remote = await api.get("/analytics/insights/");
+        if (remote && remote.summary) {
+          return remote;
+        }
+      } catch (e) {
+        // Fall back gracefully
+      }
+    }
+    return null;
+  }
 }
 
 export const analyticsService = new AnalyticsService();

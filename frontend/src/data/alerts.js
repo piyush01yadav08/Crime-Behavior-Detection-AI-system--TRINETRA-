@@ -25,7 +25,7 @@ export const ALERTS_DATA = [
     trajectory: [
       { time: "22:21:40", note: "Motion detected near East perimeter fence" },
       { time: "22:22:05", note: "Bounding box crossed virtual tripwire #4" },
-      { time: "22:22:15", note: "DeepSORT tracking ID TRK-215 assigned; anomaly risk peaked at 92%" }
+      { time: "22:22:15", note: "Kalman-IoU tracking ID TRK-215 assigned; anomaly risk peaked at 92%" }
     ],
     recommendedAction: "Dispatch ground patrol to East Gate perimeter immediately. Lock electronic access to Sector 3 warehouse doors.",
     snapshotUrl: "/camera_snapshots/cam14_incident.jpg",

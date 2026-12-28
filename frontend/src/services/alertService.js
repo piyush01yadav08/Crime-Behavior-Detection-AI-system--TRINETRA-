@@ -32,6 +32,37 @@ class AlertService {
     return this.getAlerts(filters);
   }
 
+  async getActivity(filters = {}) {
+    if (!USE_MOCK) {
+      try {
+        const remote = await api.get("/activity/", filters);
+        if (Array.isArray(remote)) {
+          return remote;
+        }
+      } catch (e) {
+        // Fall back gracefully
+      }
+    }
+    return Promise.resolve([]);
+  }
+
+  async createAlert(alertData) {
+    let created = null;
+    if (!USE_MOCK) {
+      try {
+        created = await api.post("/alerts/", alertData);
+      } catch (e) {
+        // Local fallback
+      }
+    }
+    if (created && created.id) {
+      alertsCache.unshift(created);
+      this._notifyListeners();
+      return created;
+    }
+    return null;
+  }
+
   async getAlerts(filters = {}) {
     if (!USE_MOCK) {
       try {
@@ -164,7 +195,7 @@ wsService.subscribe("new_alert", (newAlert) => {
   }
 });
 
-wsService.subscribe("alert_update", (updatedAlert) => {
+wsService.subscribe("alert_updated", (updatedAlert) => {
   if (updatedAlert && updatedAlert.id) {
     alertsCache = alertsCache.map((a) => (a.id === updatedAlert.id ? { ...a, ...updatedAlert } : a));
     alertService._notifyListeners();

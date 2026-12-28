@@ -7,24 +7,41 @@ import {
   LogOut,
   Sliders,
 } from "lucide-react";
-import { ALERTS_DATA } from "../../data/alerts";
 import { alertService } from "../../services/alertService";
+import { wsService } from "../../services/websocketService";
+import { useAuth } from "../../contexts/AuthContext";
 
 export function Topbar() {
   const [currentTime, setCurrentTime] = useState("");
   const [currentDate, setCurrentDate] = useState("");
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
-  const [alerts, setAlerts] = useState(ALERTS_DATA);
+  const [alerts, setAlerts] = useState([]);
+  const [wsConnected, setWsConnected] = useState(wsService.isConnected);
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
 
   useEffect(() => {
     alertService.getAlerts().then((data) => {
-      if (Array.isArray(data) && data.length > 0) setAlerts(data);
-    });
-    const unsub = alertService.subscribe((updated) => setAlerts(updated));
-    return unsub;
+      if (Array.isArray(data)) setAlerts(data);
+    }).catch(() => {});
+    const unsubAlerts = alertService.subscribe((updated) => setAlerts(updated));
+    const unsubWs = wsService.subscribe("status_change", (s) => setWsConnected(Boolean(s?.connected)));
+    return () => {
+      unsubAlerts();
+      unsubWs();
+    };
   }, []);
+
+  const userName = user?.name || user?.username || "Operator";
+  const userRole = user?.role || "Operator";
+  const userEmail = user?.email || "";
+  const initials = userName
+    .split(" ")
+    .map((p) => p[0])
+    .join("")
+    .toUpperCase()
+    .slice(0, 2) || "OP";
 
   // Clock live update
   useEffect(() => {
@@ -84,19 +101,15 @@ export function Topbar() {
         </Link>
       </div>
 
-      {/* Center Slogan / System Status */}
+      {/* Center Slogan / Live System Status */}
       <div className="hidden lg:flex items-center gap-3 px-3.5 py-1 rounded-full bg-[#090e1c] border border-slate-800/80">
-        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+        <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? "bg-emerald-400 animate-pulse" : "bg-amber-400"}`} />
         <span className="text-[11px] font-medium tracking-wider text-slate-300">
-          SYSTEM OPERATIONAL
+          {wsConnected ? "SYSTEM OPERATIONAL" : "RECONNECTING"}
         </span>
         <div className="h-2.5 w-px bg-slate-700/60" />
         <span className="text-[10px] font-mono text-cyan-400/90 tracking-wider">
-          AI EYES. REAL IMPACT.
-        </span>
-        <div className="h-2.5 w-px bg-slate-700/60" />
-        <span className="text-[9px] font-mono text-amber-400/90 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
-          DEMO MODE
+          {wsConnected ? "LIVE STREAM SYNC" : "POLLING FALLBACK"}
         </span>
       </div>
 
@@ -178,14 +191,14 @@ export function Topbar() {
             className="flex items-center gap-2 p-1 pr-2.5 rounded-full bg-[#090f1e] border border-slate-800 hover:border-slate-700 transition-all"
           >
             <div className="w-6 h-6 rounded-full bg-blue-600/80 text-white font-medium text-[10px] flex items-center justify-center font-mono">
-              PY
+              {initials}
             </div>
             <div className="text-left hidden md:block">
               <div className="text-[11px] font-medium text-slate-200 leading-none">
-                Piyush Yadav
+                {userName}
               </div>
               <div className="text-[9px] text-slate-400 leading-none mt-0.5">
-                Administrator
+                {userRole}
               </div>
             </div>
             <ChevronDown className="w-3 h-3 text-slate-500" />
@@ -195,8 +208,8 @@ export function Topbar() {
           {isProfileOpen && (
             <div className="absolute right-0 mt-2.5 w-52 bg-[#090f1f] rounded-xl border border-slate-700/60 shadow-xl p-2 z-50 animate-in fade-in">
               <div className="px-2.5 py-1.5 border-b border-slate-800 text-left">
-                <p className="text-xs font-semibold text-white">Piyush Yadav</p>
-                <p className="text-[10px] text-slate-400 truncate">piyush01yadav08@trinetra.ai</p>
+                <p className="text-xs font-semibold text-white">{userName}</p>
+                <p className="text-[10px] text-slate-400 truncate">{userEmail || userRole}</p>
               </div>
 
               <div className="py-1 space-y-0.5">
@@ -222,14 +235,15 @@ export function Topbar() {
                 </button>
                 <div className="border-t border-slate-800 my-1" />
                 <button
-                  onClick={() => {
+                  onClick={async () => {
                     setIsProfileOpen(false);
-                    alert("Terminal Locked for Security.");
+                    await logout();
+                    navigate("/login", { replace: true });
                   }}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10 rounded-lg transition-colors text-left"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  Lock Terminal
+                  Sign Out
                 </button>
               </div>
             </div>

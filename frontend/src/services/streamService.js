@@ -3,37 +3,72 @@
  * TRINETRA AI Surveillance System
  */
 
-import { api } from "./api.js";
+import { api, getStoredToken } from "./api.js";
 
 const STREAM_URL =
   (typeof import.meta !== "undefined" && import.meta.env && import.meta.env.VITE_STREAM_URL) ||
   "http://localhost:8000/api/v1/stream";
 
 class StreamService {
+  _withToken(url) {
+    const token = getStoredToken();
+    if (!token) return url;
+    const sep = url.includes("?") ? "&" : "?";
+    return `${url}${sep}token=${encodeURIComponent(token)}`;
+  }
+
   getStreamUrl(cameraId = "CAM-02") {
-    return `${STREAM_URL}/feed/${cameraId}`;
+    return this._withToken(`${STREAM_URL}/feed/${encodeURIComponent(cameraId)}`);
   }
 
   getLiveStreamUrl() {
-    return `${STREAM_URL}/live`;
+    return this._withToken(`${STREAM_URL}/live`);
   }
 
   getSnapshotUrl() {
-    return `${STREAM_URL}/snapshot`;
+    return this._withToken(`${STREAM_URL}/snapshot`);
   }
 
-  async getTelemetry() {
+  async ingestFrame(blob, cameraId = "CAM-02") {
     try {
-      return await api.get("/stream/telemetry");
+      const formData = new FormData();
+      formData.append("frame", blob, "frame.jpg");
+      formData.append("camera_id", cameraId);
+
+      const headers = {};
+      const token = getStoredToken();
+      if (token) {
+        headers.Authorization = `Token ${token}`;
+      }
+
+      const response = await fetch(`${STREAM_URL}/ingest`, {
+        method: "POST",
+        headers,
+        body: formData,
+      });
+      if (!response.ok) {
+        return { error: `Ingest failed (${response.status})` };
+      }
+      return await response.json();
     } catch (e) {
+      return { error: e?.message || "Could not upload camera frame." };
+    }
+  }
+
+  async getTelemetry(cameraId = null) {
+    try {
+      const params = cameraId ? { camera_id: cameraId } : {};
+      return await api.get("/stream/telemetry", params);
+    } catch {
       return null;
     }
   }
 
-  async getAiStatus() {
+  async getStreamMode() {
     try {
-      return await api.get("/ai/status");
+      return await api.get("/stream/mode");
     } catch (e) {
+      console.warn("Could not get stream mode from backend:", e);
       return null;
     }
   }
@@ -43,13 +78,22 @@ class StreamService {
       return await api.post("/stream/mode", { mode });
     } catch (e) {
       console.warn("Could not set stream mode on backend:", e);
-      return { mode };
+      return null;
+    }
+  }
+
+  async getAiStatus(cameraId = null) {
+    try {
+      const params = cameraId ? { camera_id: cameraId } : {};
+      return await api.get("/stream/ai/status", params);
+    } catch {
+      return null;
     }
   }
 
   async updateLoiteringSettings(distanceThreshold, timeThreshold) {
     try {
-      return await api.post("/ai/loitering/settings", {
+      return await api.post("/stream/ai/loitering/settings", {
         distanceThreshold,
         timeThreshold,
       });
@@ -59,13 +103,182 @@ class StreamService {
     }
   }
 
-  async triggerLoiteringDemo() {
+  async triggerLoiteringDemo(cameraId = null) {
     try {
-      return await api.post("/ai/trigger-loitering-demo", {});
+      return await api.post("/stream/ai/trigger-loitering-demo", cameraId ? { cameraId } : {});
     } catch (e) {
       console.warn("Could not trigger demo loitering alert:", e);
       return null;
     }
+  }
+
+  async getTrainingStatus(refresh = false) {
+    const params = refresh ? { refresh: "1" } : {};
+    return await api.get("/stream/ai/training/status", params);
+  }
+
+  async startTraining(config) {
+    return await api.post("/stream/ai/training/start", config);
+  }
+
+  async stopTraining() {
+    return await api.post("/stream/ai/training/stop", {});
+  }
+
+  async uploadTrainingDataset(file) {
+    const formData = new FormData();
+    formData.append("dataset", file);
+    const headers = {};
+    const token = getStoredToken();
+    if (token) {
+      headers.Authorization = `Token ${token}`;
+    }
+    const response = await fetch(`${STREAM_URL}/ai/training/upload-dataset`, {
+      method: "POST",
+      headers,
+      body: formData,
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(payload.error || payload.detail || `Upload failed (${response.status})`);
+    }
+    return payload;
+  }
+
+  async uploadWeaponWeights(file) {
+    const formData = new FormData();
+    formData.append("weights", file);
+    const headers = {};
+    const token = getStoredToken();
+    if (token) {
+      headers.Authorization = `Token ${token}`;
+    }
+    const response = await fetch(`${STREAM_URL}/ai/training/upload-weights`, {
+      method: "POST",
+      headers,
+      body: formData,
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(payload.error || payload.detail || `Upload failed (${response.status})`);
+    }
+    return payload;
+  }
+
+  async reloadWeaponModel(confidenceThreshold = null) {
+    const body = confidenceThreshold != null ? { confidenceThreshold } : {};
+    return await api.post("/stream/ai/training/reload-weapon-model", body);
+  }
+
+  async getAiCapabilities() {
+    return await api.get("/stream/ai/capabilities");
+  }
+
+  async getAiConfig() {
+    return await api.get("/stream/ai/config");
+  }
+
+  async updateAiConfig(payload) {
+    return await api.post("/stream/ai/config", payload);
+  }
+
+  async analyzeMedia(file, maxFrames = 16) {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("maxFrames", String(maxFrames));
+    const headers = {};
+    const token = getStoredToken();
+    if (token) {
+      headers.Authorization = `Token ${token}`;
+    }
+    const response = await fetch(`${STREAM_URL}/ai/analyze-media`, {
+      method: "POST",
+      headers,
+      body: formData,
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(payload.error || payload.detail || `Analysis failed (${response.status})`);
+    }
+    return payload;
+  }
+
+  async createPairingRequest({ cameraId = "CAM-02", deviceLabel = "Phone / PC Camera", requesterName = "TRINETRA Monitor" } = {}) {
+    const origin = typeof window !== "undefined" && window.location ? window.location.origin : "";
+    return await api.post("/stream/pairing/create", {
+      cameraId,
+      deviceLabel,
+      requesterName,
+      origin,
+    });
+  }
+
+  async getPairingStatus(code) {
+    const response = await fetch(`${STREAM_URL}/pairing/${encodeURIComponent(code)}`);
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(payload.error || `Pairing code not found (${response.status})`);
+    }
+    return payload;
+  }
+
+  async acceptPairingRequest(code, deviceName = "") {
+    const response = await fetch(`${STREAM_URL}/pairing/${encodeURIComponent(code)}/accept`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceName }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(payload.error || `Could not accept pairing request (${response.status})`);
+    }
+    return payload;
+  }
+
+  async declinePairingRequest(code) {
+    const response = await fetch(`${STREAM_URL}/pairing/${encodeURIComponent(code)}/decline`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(payload.error || `Could not decline pairing request (${response.status})`);
+    }
+    return payload;
+  }
+
+  async stopPairingSession(code, ingestToken = "") {
+    const headers = { "Content-Type": "application/json" };
+    if (ingestToken) {
+      headers["X-Pairing-Token"] = ingestToken;
+    } else {
+      const token = getStoredToken();
+      if (token) headers.Authorization = `Token ${token}`;
+    }
+    const response = await fetch(`${STREAM_URL}/pairing/${encodeURIComponent(code)}/stop`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(ingestToken ? { ingestToken } : {}),
+    });
+    return await response.json().catch(() => ({}));
+  }
+
+  async ingestPairedFrame(blob, cameraId, pairingToken) {
+    const formData = new FormData();
+    formData.append("frame", blob, "frame.jpg");
+    formData.append("camera_id", cameraId);
+    formData.append("pairing_token", pairingToken);
+    const response = await fetch(`${STREAM_URL}/ingest`, {
+      method: "POST",
+      headers: { "X-Pairing-Token": pairingToken },
+      body: formData,
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      return { error: payload.error || `Upload failed (${response.status})`, status: response.status };
+    }
+    return await response.json();
   }
 }
 

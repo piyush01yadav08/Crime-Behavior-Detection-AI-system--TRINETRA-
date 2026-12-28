@@ -2,6 +2,9 @@ import React, { useState, useEffect } from "react";
 import Tabs from "../components/ui/Tabs";
 import Button from "../components/ui/Button";
 import Badge from "../components/ui/Badge";
+import DeviceCameraModal from "../components/camera/DeviceCameraModal";
+import CameraPairingModal from "../components/camera/CameraPairingModal";
+import ModelTrainingPanel from "../components/settings/ModelTrainingPanel";
 import { cameraService } from "../services/cameraService";
 import { api } from "../services/api";
 import {
@@ -21,6 +24,9 @@ import {
   Tag,
   Layers,
   Database,
+  Power,
+  Trash2,
+  QrCode,
 } from "lucide-react";
 
 export function SettingsPage() {
@@ -29,6 +35,8 @@ export function SettingsPage() {
   const [cameraAddedSuccess, setCameraAddedSuccess] = useState(false);
   const [cameraList, setCameraList] = useState([]);
   const [dbStatus, setDbStatus] = useState(null);
+  const [isDeviceCameraModalOpen, setIsDeviceCameraModalOpen] = useState(false);
+  const [isPairingModalOpen, setIsPairingModalOpen] = useState(false);
 
   // New Camera Form State
   const [newCamera, setNewCamera] = useState({
@@ -37,7 +45,55 @@ export function SettingsPage() {
     location: "",
     type: "cctv", // "cctv", "webcam", "ptz", "thermal", "dome"
     zone: "Default Perimeter",
+    streamUrl: "",
     previewType: "traffic",
+  });
+
+  // Settings local state (declared before useEffect that hydrates them)
+  const [profile, setProfile] = useState({
+    name: "Piyush Yadav",
+    role: "Administrator",
+    email: "piyush01yadav08@trinetra.ai",
+    badgeNumber: "ADM-0881",
+    department: "AI Surveillance & Threat Intelligence",
+  });
+
+  const [cameraSettings, setCameraSettings] = useState({
+    defaultResolution: "1080p",
+    defaultFps: "30",
+    streamProtocol: "RTSP-WebRTC",
+    motionSensitivity: 75,
+    autoReconnection: true,
+  });
+
+  const [alertPreferences, setAlertPreferences] = useState({
+    criticalRiskThreshold: 85,
+    highRiskThreshold: 70,
+    audioAlerts: true,
+    autoEscalateCritical: true,
+    requireOperatorAck: true,
+  });
+
+  const [notifications, setNotifications] = useState({
+    desktopPush: true,
+    emailDigest: true,
+    smsEmergencyAlerts: false,
+    soundVolume: 60,
+  });
+
+  const [systemSettings, setSystemSettings] = useState({
+    yoloModel: "yolov8s.pt",
+    trackerBackend: "ByteTrack-Kalman",
+    retentionDays: 30,
+    inferenceDevice: "Detecting...",
+    hardwareDecoding: true,
+  });
+
+  const [appearance, setAppearance] = useState({
+    accentColor: "cyan",
+    showHudOverlays: true,
+    scanlinesEffect: true,
+    highContrastMode: false,
   });
 
   useEffect(() => {
@@ -83,6 +139,8 @@ export function SettingsPage() {
       type: newCamera.type === "webcam" ? "Direct Webcam Input" : newCamera.type === "cctv" ? "High-Speed CCTV Fixed" : newCamera.type.toUpperCase(),
       cameraCategory: newCamera.type, // "cctv", "webcam", etc.
       zone: newCamera.zone || "Perimeter",
+      streamUrl: (newCamera.streamUrl || "").trim(),
+      aiEnabled: true,
       previewType: newCamera.previewType || (newCamera.type === "cctv" ? "gate" : "hallway"),
       status: "NORMAL",
       isLive: true,
@@ -101,56 +159,10 @@ export function SettingsPage() {
       location: "",
       type: "cctv",
       zone: "Default Perimeter",
+      streamUrl: "",
       previewType: "traffic",
     });
   };
-
-  // Settings local state
-  const [profile, setProfile] = useState({
-    name: "Piyush Yadav",
-    role: "Administrator",
-    email: "piyush01yadav08@trinetra.ai",
-    badgeNumber: "ADM-0881",
-    department: "AI Surveillance & Threat Intelligence",
-  });
-
-  const [cameraSettings, setCameraSettings] = useState({
-    defaultResolution: "1080p",
-    defaultFps: "30",
-    streamProtocol: "RTSP-WebRTC",
-    motionSensitivity: 75,
-    autoReconnection: true,
-  });
-
-  const [alertPreferences, setAlertPreferences] = useState({
-    criticalRiskThreshold: 85,
-    highRiskThreshold: 70,
-    audioAlerts: true,
-    autoEscalateCritical: true,
-    requireOperatorAck: true,
-  });
-
-  const [notifications, setNotifications] = useState({
-    desktopPush: true,
-    emailDigest: true,
-    smsEmergencyAlerts: false,
-    soundVolume: 60,
-  });
-
-  const [systemSettings, setSystemSettings] = useState({
-    yoloModel: "yolov8n.pt",
-    trackerBackend: "DeepSORT-Kalman",
-    retentionDays: 30,
-    inferenceDevice: "CUDA / GPU Acceleration",
-    hardwareDecoding: true,
-  });
-
-  const [appearance, setAppearance] = useState({
-    accentColor: "cyan",
-    showHudOverlays: true,
-    scanlinesEffect: true,
-    highContrastMode: false,
-  });
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -321,12 +333,32 @@ export function SettingsPage() {
                     Add New Surveillance Camera
                   </h4>
                 </div>
-                {cameraAddedSuccess && (
-                  <span className="px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5 animate-in fade-in">
-                    <CheckCircle className="w-3 h-3" />
-                    New Camera Added to System
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsDeviceCameraModalOpen(true)}
+                    icon={<Camera className="w-3.5 h-3.5" />}
+                  >
+                    Connect PC / Mobile Camera
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsPairingModalOpen(true)}
+                    icon={<QrCode className="w-3.5 h-3.5" />}
+                  >
+                    Pair via QR
+                  </Button>
+                  {cameraAddedSuccess && (
+                    <span className="px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5 animate-in fade-in">
+                      <CheckCircle className="w-3 h-3" />
+                      New Camera Added to System
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="p-4 rounded-xl bg-[#070d1a] border border-cyan-500/20 space-y-4">
@@ -402,6 +434,19 @@ export function SettingsPage() {
                   </div>
                 </div>
 
+                <div>
+                  <label className="block text-slate-400 font-medium mb-1">
+                    Stream Source URL (RTSP / HTTP / Device Index)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. rtsp://user:pass@ip:554/stream1 or 0"
+                    value={newCamera.streamUrl}
+                    onChange={(e) => setNewCamera({ ...newCamera, streamUrl: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-[#091122] border border-[#172748] text-white font-mono text-[11px] focus:outline-none focus:border-cyan-400"
+                  />
+                </div>
+
                 <div className="flex items-center justify-end pt-1">
                   <Button
                     type="button"
@@ -455,9 +500,37 @@ export function SettingsPage() {
                       <span className="px-2 py-0.5 rounded bg-black/50 text-[10px] font-mono text-cyan-300 border border-white/10">
                         {cam.type || "CCTV"}
                       </span>
-                      <span className="text-[10px] font-mono text-slate-400">
-                        {cam.status}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const newStatus = cam.status === "OFFLINE" ? "NORMAL" : "OFFLINE";
+                          await cameraService.updateCamera(cam.id, {
+                            status: newStatus,
+                            is_live: newStatus !== "OFFLINE",
+                          });
+                        }}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold transition-colors flex items-center gap-1 ${
+                          cam.status === "OFFLINE"
+                            ? "bg-slate-800 text-slate-400 hover:text-white"
+                            : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30"
+                        }`}
+                        title={cam.status === "OFFLINE" ? "Activate Feed" : "Deactivate Feed"}
+                      >
+                        <Power className="w-2.5 h-2.5" />
+                        <span>{cam.status}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (window.confirm(`Decommission camera node ${cam.id}?`)) {
+                            await cameraService.deleteCamera(cam.id);
+                          }
+                        }}
+                        className="p-1 text-slate-500 hover:text-red-400 transition-colors"
+                        title="Decommission Camera"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -560,8 +633,8 @@ export function SettingsPage() {
                   onChange={(e) => setSystemSettings({ ...systemSettings, trackerBackend: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl bg-[#091122] border border-[#172748] text-white focus:outline-none focus:border-cyan-400 font-mono"
                 >
-                  <option value="DeepSORT-Kalman">DeepSORT (Kalman Filter + ReID Embeddings)</option>
-                  <option value="ByteTrack">ByteTrack (Low Confidence Association)</option>
+                  <option value="Kalman-IoU">Kalman + IoU Tracker (ByteTrack-style)</option>
+                  <option value="DeepSORT-Kalman">Legacy label (runs Kalman + IoU)</option>
                 </select>
               </div>
 
@@ -588,6 +661,18 @@ export function SettingsPage() {
                 />
               </div>
             </div>
+
+            {/* In-App Model Training Studio */}
+            <ModelTrainingPanel
+              onEnvironmentDetected={(env) => {
+                const label = env.cudaAvailable
+                  ? `CUDA GPU (${env.gpuName || "device 0"})`
+                  : `CPU Only (${env.cpuThreads ?? "?"} threads)`;
+                setSystemSettings((prev) =>
+                  prev.inferenceDevice === label ? prev : { ...prev, inferenceDevice: label }
+                );
+              }}
+            />
 
             {/* Database Connection & Persistence Telemetry */}
             <div className="pt-4 border-t border-[#142340] space-y-3">
@@ -723,6 +808,19 @@ export function SettingsPage() {
           </Button>
         </div>
       </form>
+
+      <DeviceCameraModal
+        isOpen={isDeviceCameraModalOpen}
+        onClose={() => setIsDeviceCameraModalOpen(false)}
+        cameras={cameraList}
+        defaultCameraId={cameraList[0]?.id || "CAM-02"}
+      />
+      <CameraPairingModal
+        isOpen={isPairingModalOpen}
+        onClose={() => setIsPairingModalOpen(false)}
+        cameras={cameraList}
+        defaultCameraId={cameraList[0]?.id || "CAM-02"}
+      />
     </div>
   );
 }

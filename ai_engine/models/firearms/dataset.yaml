@@ -1,0 +1,19 @@
+# YOLOv8 Firearm & Weapon Detection Dataset Configuration
+# Place your labeled YOLO-format dataset under `datasets/firearms/` relative to the repo root:
+#   datasets/firearms/
+#     images/train/   *.jpg / *.png
+#     images/val/     *.jpg / *.png
+#     labels/train/   *.txt  (class x_center y_center width height, normalized 0-1)
+#     labels/val/     *.txt
+
+path: ../../../datasets/firearms
+train: images/train
+val: images/val
+
+nc: 5
+names:
+  0: handgun
+  1: pistol
+  2: rifle
+  3: shotgun
+  4: knife

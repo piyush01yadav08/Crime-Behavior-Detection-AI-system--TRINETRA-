@@ -1,8 +1,9 @@
 import time
 from django.contrib import admin
-from django.urls import path, include
+from django.urls import path, include, re_path
 from django.http import JsonResponse
 from django.conf import settings
+from django.views.static import serve
 from django.db import connection
 from cameras.views import TrackedPersonListCreateAPIView, TrackedPersonDetailAPIView
 from alerts.views import ActivityLogListAPIView, SystemSettingAPIView
@@ -28,7 +29,7 @@ def health_check(request):
             "framework": "Django 5 / Django REST Framework",
             "websockets": "Django Channels / Daphne ASGI",
             "database": getattr(settings, "ACTIVE_DB_DIALECT", "postgresql"),
-            "computerVision": "YOLOv8 + OpenCV + DeepSORT",
+            "computerVision": "YOLOv8 + OpenCV + Kalman-IoU Tracker",
         },
         "database": {
             "connected": db_ok,
@@ -59,7 +60,7 @@ def root_api(request):
             "backend": "Django + Django REST Framework",
             "realtime": "Django Channels WebSockets (ws://localhost:8000/ws/surveillance/)",
             "database": "PostgreSQL",
-            "cv": "OpenCV, YOLOv8, DeepSORT",
+            "cv": "OpenCV, YOLOv8, Kalman-IoU Tracker",
         },
         "endpoints": {
             "cameras": "/api/v1/cameras/",
@@ -81,16 +82,25 @@ urlpatterns = [
     path("", root_api, name="api-root"),
     path("api/health", health_check, name="api-health"),
     path("api/v1/db/status", db_status_view, name="db-status"),
+    # Authentication & Users
+    path("api/v1/auth/", include("accounts.urls")),
     # Domain APIs
     path("api/v1/cameras/", include("cameras.urls")),
     path("api/v1/alerts/", include("alerts.urls")),
     path("api/v1/analytics/", include("analytics.urls")),
     path("api/v1/stream/", include("surveillance.urls")),
+    # Media files (forensic alert snapshots)
+    re_path(r"^media/(?P<path>.*)$", serve, {"document_root": settings.MEDIA_ROOT}),
     # Search / Persons
     path("api/v1/persons/", TrackedPersonListCreateAPIView.as_view(), name="persons-list"),
+    path("api/v1/persons", TrackedPersonListCreateAPIView.as_view(), name="persons-list-noslash"),
     path("api/v1/persons/<str:tracking_id>/", TrackedPersonDetailAPIView.as_view(), name="person-detail"),
+    path("api/v1/persons/<str:tracking_id>", TrackedPersonDetailAPIView.as_view(), name="person-detail-noslash"),
     # Activity & Settings
     path("api/v1/activity/", ActivityLogListAPIView.as_view(), name="activity-feed"),
+    path("api/v1/activity", ActivityLogListAPIView.as_view(), name="activity-feed-noslash"),
     path("api/v1/settings/", SystemSettingAPIView.as_view(), name="settings-all"),
+    path("api/v1/settings", SystemSettingAPIView.as_view(), name="settings-all-noslash"),
     path("api/v1/settings/<str:key>/", SystemSettingAPIView.as_view(), name="settings-key"),
+    path("api/v1/settings/<str:key>", SystemSettingAPIView.as_view(), name="settings-key-noslash"),
 ]

@@ -9,51 +9,71 @@ import SearchPage from "./pages/SearchPage";
 import ReportsPage from "./pages/ReportsPage";
 import AIInsightsPage from "./pages/AIInsightsPage";
 import SettingsPage from "./pages/SettingsPage";
+import LoginPage from "./pages/LoginPage";
+import PairCameraPage from "./pages/PairCameraPage";
+import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { wsService } from "./services/websocketService";
 
-function App() {
-  // Initialize simulated or real WebSocket connection for real-time telemetry
+function ProtectedRoute({ children }) {
+  const { isAuthenticated, isLoading } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#050811] text-slate-300 flex items-center justify-center text-xs font-mono">
+        Verifying session...
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+
+  return children;
+}
+
+function AuthenticatedShell() {
+  const { isAuthenticated } = useAuth();
+
   useEffect(() => {
+    if (!isAuthenticated) return;
     wsService.connect();
     return () => {
       wsService.disconnect();
     };
-  }, []);
+  }, [isAuthenticated]);
 
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route element={<AppLayout />}>
-          {/* Main Dashboard / Live Sphere */}
-          <Route path="/" element={<Navigate to="/dashboard" replace />} />
-          <Route path="/dashboard" element={<DashboardPage />} />
+    <ProtectedRoute>
+      <AppLayout />
+    </ProtectedRoute>
+  );
+}
 
-          {/* Map View */}
-          <Route path="/map" element={<MapViewPage />} />
+function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/pair" element={<PairCameraPage />} />
+          <Route path="/pair/:code" element={<PairCameraPage />} />
 
-          {/* Alerts */}
-          <Route path="/alerts" element={<AlertsPage />} />
-
-          {/* Analytics */}
-          <Route path="/analytics" element={<AnalyticsPage />} />
-
-          {/* Search */}
-          <Route path="/search" element={<SearchPage />} />
-
-          {/* Reports */}
-          <Route path="/reports" element={<ReportsPage />} />
-
-          {/* AI Insights */}
-          <Route path="/ai-insights" element={<AIInsightsPage />} />
-
-          {/* Settings */}
-          <Route path="/settings" element={<SettingsPage />} />
-
-          {/* Fallback to Dashboard */}
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+          <Route element={<AuthenticatedShell />}>
+            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/map" element={<MapViewPage />} />
+            <Route path="/alerts" element={<AlertsPage />} />
+            <Route path="/analytics" element={<AnalyticsPage />} />
+            <Route path="/search" element={<SearchPage />} />
+            <Route path="/reports" element={<ReportsPage />} />
+            <Route path="/ai-insights" element={<AIInsightsPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Route>
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
   );
 }
 

@@ -42,7 +42,7 @@ export function AlertsPage() {
     const fetchLiveAlerts = async () => {
       try {
         const liveAlerts = await alertService.getAlerts();
-        if (isMounted && Array.isArray(liveAlerts) && liveAlerts.length > 0) {
+        if (isMounted && Array.isArray(liveAlerts)) {
           setAlerts(liveAlerts);
           setIsLiveConnected(true);
         }
@@ -58,7 +58,7 @@ export function AlertsPage() {
     });
 
     cameraService.getAll().then((cams) => {
-      if (isMounted && Array.isArray(cams) && cams.length > 0) setCameras(cams);
+      if (isMounted && Array.isArray(cams)) setCameras(cams);
     });
     const unsubCams = cameraService.subscribe((cams) => {
       if (isMounted) setCameras(cams);
@@ -399,6 +399,7 @@ export function AlertsPage() {
         onClose={() => setIsModalOpen(false)}
         alert={selectedAlert}
         onStatusChange={handleStatusChange}
+        cameras={cameras}
       />
     </div>
   );

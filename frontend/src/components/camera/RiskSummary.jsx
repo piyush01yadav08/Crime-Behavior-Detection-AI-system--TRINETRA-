@@ -4,7 +4,7 @@ import { analyticsService } from "../../services/analyticsService";
 
 export function RiskSummary({ counts = null }) {
   const [liveCounts, setLiveCounts] = useState(
-    counts || { low: 1103, medium: 215, high: 74, critical: 28 }
+    counts || { low: 0, medium: 0, high: 0, critical: 0 }
   );
 
   useEffect(() => {
@@ -28,16 +28,16 @@ export function RiskSummary({ counts = null }) {
             low: summary.lowEvents,
           });
         } else if (Array.isArray(alerts)) {
-          const crit = alerts.filter((a) => a.severity === "CRITICAL").length;
-          const high = alerts.filter((a) => a.severity === "HIGH").length;
-          const med = alerts.filter((a) => a.severity === "MEDIUM").length;
-          const low = alerts.filter((a) => a.severity === "LOW").length;
+          const crit = alerts.filter((a) => (a.severity || "").toUpperCase() === "CRITICAL").length;
+          const high = alerts.filter((a) => (a.severity || "").toUpperCase() === "HIGH").length;
+          const med = alerts.filter((a) => (a.severity || "").toUpperCase() === "MEDIUM").length;
+          const low = alerts.filter((a) => (a.severity || "").toUpperCase() === "LOW").length;
 
           setLiveCounts({
-            critical: 20 + crit,
-            high: 70 + high,
-            medium: 210 + med,
-            low: 1100 + low,
+            critical: crit,
+            high: high,
+            medium: med,
+            low: low,
           });
         }
       } catch (e) {

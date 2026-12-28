@@ -30,15 +30,15 @@ export function SearchPage() {
 
   useEffect(() => {
     cameraService.getAll().then((list) => {
-      if (Array.isArray(list) && list.length > 0) setCameras(list);
+      if (Array.isArray(list)) setCameras(list);
     });
     alertService.getAlerts().then((list) => {
-      if (Array.isArray(list) && list.length > 0) setAlerts(list);
+      if (Array.isArray(list)) setAlerts(list);
     });
     api
       .get("/persons/")
       .then((list) => {
-        if (Array.isArray(list) && list.length > 0) setPersons(list);
+        if (Array.isArray(list)) setPersons(list);
       })
       .catch(() => {});
     const unsubCams = cameraService.subscribe((list) => setCameras(list));
