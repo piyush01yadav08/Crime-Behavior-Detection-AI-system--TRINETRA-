@@ -6,9 +6,12 @@ import {
   User,
   LogOut,
   Sliders,
+  Radio,
+  Power,
 } from "lucide-react";
 import { alertService } from "../../services/alertService";
 import { wsService } from "../../services/websocketService";
+import { deviceCameraSession } from "../../services/deviceCameraSession";
 import { useAuth } from "../../contexts/AuthContext";
 
 export function Topbar() {
@@ -18,6 +21,7 @@ export function Topbar() {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [alerts, setAlerts] = useState([]);
   const [wsConnected, setWsConnected] = useState(wsService.isConnected);
+  const [camSession, setCamSession] = useState(() => deviceCameraSession.getState());
   const navigate = useNavigate();
   const { user, logout } = useAuth();
 
@@ -27,9 +31,11 @@ export function Topbar() {
     }).catch(() => {});
     const unsubAlerts = alertService.subscribe((updated) => setAlerts(updated));
     const unsubWs = wsService.subscribe("status_change", (s) => setWsConnected(Boolean(s?.connected)));
+    const unsubCam = deviceCameraSession.subscribe((next) => setCamSession(next));
     return () => {
       unsubAlerts();
       unsubWs();
+      unsubCam();
     };
   }, []);
 
@@ -113,8 +119,24 @@ export function Topbar() {
         </span>
       </div>
 
-      {/* Right Controls: Clock, Notifications, Profile */}
+      {/* Right Controls: Active Device Camera Pill, Clock, Notifications, Profile */}
       <div className="flex items-center gap-4">
+        {camSession.status === "connected" && (
+          <div className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-[10px] font-mono text-emerald-300">
+            <Radio className="w-3 h-3 animate-pulse text-emerald-400" />
+            <span className="hidden sm:inline">CAM LIVE · {camSession.targetCameraId}</span>
+            <button
+              type="button"
+              onClick={() => deviceCameraSession.disconnect()}
+              className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-500/20 hover:bg-red-500/35 border border-red-400/40 text-red-200 transition-colors"
+              title="Disconnect live device camera"
+            >
+              <Power className="w-2.5 h-2.5" />
+              <span>Disconnect</span>
+            </button>
+          </div>
+        )}
+
         {/* Clock */}
         <div className="hidden sm:flex flex-col items-end leading-tight">
           <span className="text-[11px] text-slate-400 font-normal">
