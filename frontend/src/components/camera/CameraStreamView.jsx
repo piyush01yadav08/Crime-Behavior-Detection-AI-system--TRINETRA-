@@ -42,9 +42,20 @@ export function CameraStreamView({
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const retryTimerRef = useRef(null);
+  const retryAttemptsRef = useRef(0);
+
+  const clearRetryTimer = () => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  };
 
   // Sync mode whenever active camera changes
   useEffect(() => {
+    clearRetryTimer();
+    retryAttemptsRef.current = 0;
     setFeedMode(hasConfiguredBackendFeed ? "backend" : "simulated");
     setStreamError(false);
     setStreamEpoch(Date.now());
@@ -58,6 +69,7 @@ export function CameraStreamView({
         }
       });
     }
+    return () => clearRetryTimer();
   }, [camera?.id, hasConfiguredBackendFeed]);
 
   const streamUrl = streamService.getStreamUrl(camera?.id || "CAM-02");
@@ -83,6 +95,16 @@ export function CameraStreamView({
       })
       .then((stream) => {
         streamRef.current = stream;
+        const track = stream.getVideoTracks?.()[0];
+        if (track) {
+          track.onended = () => {
+            if (streamRef.current === stream) {
+              streamRef.current = null;
+              setWebrtcPermissionGranted(false);
+              setWebrtcError("Camera disconnected or paused by your device. Click Retry Permission to reconnect.");
+            }
+          };
+        }
         setWebrtcPermissionGranted(true);
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
@@ -119,11 +141,19 @@ export function CameraStreamView({
     };
   }, [feedMode]);
 
-  // Periodic Telemetry Fetch from Backend (scoped to active camera)
+  // Periodic Telemetry & Camera Health Fetch from Backend (scoped to active camera)
   useEffect(() => {
-    if (feedMode !== "backend" || streamError) return;
+    if (feedMode !== "backend") return;
     const camId = camera?.id || "CAM-02";
+    let tickCount = 0;
     const interval = setInterval(async () => {
+      tickCount += 1;
+      if (tickCount % 3 === 0) {
+        const modeRes = await streamService.getStreamMode();
+        if (modeRes?.mode) setBackendMode(modeRes.mode);
+        if (modeRes?.camera) setCameraHealth(modeRes.camera);
+      }
+      if (streamError) return;
       const data = await streamService.getTelemetry(camId);
       if (data) {
         setTelemetry(data);
@@ -196,6 +226,8 @@ export function CameraStreamView({
     }
 
     // Target is backend mode: "webcam" or "simulated"
+    clearRetryTimer();
+    retryAttemptsRef.current = 0;
     const res = await streamService.setStreamMode(targetMode);
     if (res && res.status === "success") {
       setBackendMode(res.mode || targetMode);
@@ -334,16 +366,29 @@ export function CameraStreamView({
 
   return (
     <div className={`relative w-full h-full min-h-[190px] bg-[#050811] overflow-hidden select-none group flex flex-col justify-center items-center ${className}`}>
-      {/* 1. Backend AI Stream Mode */}
+      {/* 1. Backend AI Stream Mode (never passes ?mode= so passive viewers never clobber active browser/paired feeds) */}
       {feedMode === "backend" && !streamError && (
         <img
-          key={`${streamUrl}-${backendMode}-${streamEpoch}`}
-          src={`${streamUrl}${streamUrl.includes("?") ? "&" : "?"}mode=${backendMode}&t=${streamEpoch}`}
+          key={`${streamUrl}-${streamEpoch}`}
+          src={`${streamUrl}${streamUrl.includes("?") ? "&" : "?"}t=${streamEpoch}`}
           alt={`Live Feed ${camera?.id || "CAM-02"}`}
           className="w-full h-full object-cover"
+          onLoad={() => {
+            retryAttemptsRef.current = 0;
+            clearRetryTimer();
+            setStreamError(false);
+          }}
           onError={() => {
-            console.warn("Backend stream error, switching to simulation fallback");
+            const attempt = retryAttemptsRef.current;
+            retryAttemptsRef.current = attempt + 1;
+            const delayMs = Math.min(8000, 1500 * Math.pow(1.6, attempt));
+            console.warn(`Backend stream error (attempt ${retryAttemptsRef.current}), retrying in ${Math.round(delayMs / 1000)}s`);
             setStreamError(true);
+            clearRetryTimer();
+            retryTimerRef.current = setTimeout(() => {
+              setStreamError(false);
+              setStreamEpoch(Date.now());
+            }, delayMs);
           }}
         />
       )}
@@ -449,7 +494,7 @@ export function CameraStreamView({
         <div className="absolute top-9 left-2 right-2 bg-red-950/90 border border-red-500/80 text-red-200 text-[10px] font-mono px-2.5 py-1 rounded shadow-lg flex items-center justify-between z-20">
           <div className="flex items-center gap-1.5 overflow-hidden">
             <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
-            <span className="truncate">BACKEND STREAM DISCONNECTED (SHOWING SIMULATED CCTV)</span>
+            <span className="truncate">BACKEND STREAM DISCONNECTED — AUTO-RECONNECTING (FALLBACK ACTIVE)</span>
           </div>
           <button
             onClick={() => handleSwitchMode(backendMode)}

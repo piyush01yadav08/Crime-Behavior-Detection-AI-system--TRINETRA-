@@ -151,6 +151,20 @@ export function DeviceCameraModal({
 
         streamRef.current = mediaStream;
         const track = mediaStream.getVideoTracks()[0];
+        if (track) {
+          track.onended = () => {
+            if (streamRef.current === mediaStream) {
+              stopTracks();
+              setStatus("error");
+              setErrorInfo({
+                code: "ended",
+                title: "Camera Disconnected",
+                message:
+                  "Your device or browser ended the camera stream (unplugged, switched app, or permission revoked). Click Retry to reconnect.",
+              });
+            }
+          };
+        }
         const label = track?.label || "Connected Camera";
         setActiveTrackLabel(label);
 
@@ -324,8 +338,8 @@ export function DeviceCameraModal({
       footer={
         <div className="w-full flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400">
-            <Lock className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Video leaves your device only when &quot;Stream to Backend AI&quot; is ON</span>
+            <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>Keep this window open while streaming (closing disconnects camera). Use Pair via QR for background streaming.</span>
           </div>
           <div className="flex items-center gap-2">
             {status === "connected" && (

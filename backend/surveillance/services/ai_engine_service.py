@@ -23,14 +23,36 @@ from ai_engine.safety.fire_smoke_detector import FireSmokeDetector
 from ai_engine.config.module_config import AIEngineConfig, PERFORMANCE_PRESETS, detect_frame_motion
 from ai_engine.capabilities import build_capability_matrix
 from ai_engine.utils.constants import (
+    BEHAVIOR_AGGRESSION,
+    BEHAVIOR_CROWD_PANIC,
+    BEHAVIOR_FALL,
+    BEHAVIOR_FIGHT,
     BEHAVIOR_LOITERING,
+    BEHAVIOR_PURSUIT,
     BEHAVIOR_RESTRICTED_AREA,
+    BEHAVIOR_RUNNING,
+    BEHAVIOR_WEAPON,
+    canonical_behavior,
 )
-from alerts.models import Alert, ActivityLog
+from alerts.models import Alert, ActivityLog, SystemSetting
 from cameras.models import Camera, TrackedPerson
 from alerts.views import _broadcast_ws
 
 logger = logging.getLogger(__name__)
+
+ALERT_TOGGLE_DEFINITIONS = [
+    {"key": "weapon", "label": BEHAVIOR_WEAPON, "severity": "CRITICAL", "default": True, "description": "COCO weapons (knife, bat, scissors) and custom firearms (weapons.pt)"},
+    {"key": "fight", "label": BEHAVIOR_FIGHT, "severity": "CRITICAL", "default": True, "description": "Sustained close contact/overlap with high agitation"},
+    {"key": "crowd_panic", "label": BEHAVIOR_CROWD_PANIC, "severity": "CRITICAL", "default": True, "description": "3+ subjects accelerating/sprinting simultaneously"},
+    {"key": "restricted_area", "label": BEHAVIOR_RESTRICTED_AREA, "severity": "CRITICAL", "default": True, "description": "Restricted polygon zone entry or virtual tripwire crossing"},
+    {"key": "aggression", "label": BEHAVIOR_AGGRESSION, "severity": "HIGH", "default": True, "description": "Rapid physical closing convergence between two subjects"},
+    {"key": "fall", "label": BEHAVIOR_FALL, "severity": "HIGH", "default": True, "description": "Sustained horizontal collapse while stationary (>= 1.5s)"},
+    {"key": "pursuit", "label": BEHAVIOR_PURSUIT, "severity": "HIGH", "default": True, "description": "Target-directed chase with aligned high-speed vectors"},
+    {"key": "running", "label": BEHAVIOR_RUNNING, "severity": "MEDIUM", "default": True, "description": "Individual sustained running/sprinting velocity"},
+    {"key": "loitering", "label": BEHAVIOR_LOITERING, "severity": "HIGH", "default": False, "description": "Staying inside a small radius beyond your custom dwell time"},
+]
+DEFAULT_ALERT_TOGGLES: Dict[str, bool] = {d["key"]: d["default"] for d in ALERT_TOGGLE_DEFINITIONS}
+BEHAVIOR_TO_TOGGLE_KEY: Dict[str, str] = {d["label"]: d["key"] for d in ALERT_TOGGLE_DEFINITIONS}
 
 
 class CameraPipelineContext:
@@ -40,8 +62,8 @@ class CameraPipelineContext:
         self.service = service
         self.tracker = PersonTracker()
         self.loitering_detector = LoiteringDetector(
-            distance_threshold=getattr(settings, "LOITERING_DISTANCE_THRESHOLD", 60.0),
-            time_threshold=getattr(settings, "LOITERING_TIME_THRESHOLD", 8.0),
+            distance_threshold=getattr(service, "loitering_distance_threshold", getattr(settings, "LOITERING_DISTANCE_THRESHOLD", 60.0)),
+            time_threshold=getattr(service, "loitering_time_threshold", getattr(settings, "LOITERING_TIME_THRESHOLD", 30.0)),
         )
         self.loitering_detector.on_loitering_alert = lambda payload: service._handle_loitering_alert(payload, camera_id=camera_id)
 
@@ -172,6 +194,149 @@ class AIEngineService:
         self._latency_samples = deque(maxlen=120)
         self._contexts_lock = threading.Lock()
         self._contexts: Dict[str, CameraPipelineContext] = {}
+
+        # Loitering alert defaults: DISABLED until operator explicitly enables & sets time threshold
+        self.alert_toggles: Dict[str, bool] = dict(DEFAULT_ALERT_TOGGLES)
+        self.loitering_time_threshold: float = float(getattr(settings, "LOITERING_TIME_THRESHOLD", 30.0))
+        self.loitering_distance_threshold: float = float(getattr(settings, "LOITERING_DISTANCE_THRESHOLD", 60.0))
+        self._load_loitering_settings()
+        self._load_alert_toggles()
+
+    def _load_alert_toggles(self):
+        """Hydrates persisted per-behavior alert toggles from SystemSetting."""
+        try:
+            row = SystemSetting.objects.filter(key="alertToggles").first()
+            if row and isinstance(row.value, dict):
+                for key in DEFAULT_ALERT_TOGGLES:
+                    if key in row.value:
+                        self.alert_toggles[key] = bool(row.value[key])
+                self.config.modules["loitering"] = bool(self.alert_toggles.get("loitering", False))
+        except Exception as exc:
+            logger.debug(f"Could not load persisted alertToggles (using defaults): {exc}")
+
+    def is_alert_enabled(self, behavior: str) -> bool:
+        canon = canonical_behavior(behavior)
+        key = BEHAVIOR_TO_TOGGLE_KEY.get(canon)
+        if key is None:
+            return True
+        return bool(self.alert_toggles.get(key, True))
+
+    def get_alert_toggles(self) -> Dict[str, Any]:
+        return {
+            "toggles": dict(self.alert_toggles),
+            "definitions": [
+                {
+                    "key": d["key"],
+                    "label": d["label"],
+                    "severity": d["severity"],
+                    "description": d["description"],
+                    "enabled": bool(self.alert_toggles.get(d["key"], d["default"])),
+                }
+                for d in ALERT_TOGGLE_DEFINITIONS
+            ],
+        }
+
+    def apply_alert_toggles(self, updates: Dict[str, Any], persist: bool = True) -> Dict[str, Any]:
+        if isinstance(updates, dict):
+            for key, val in updates.items():
+                if key in self.alert_toggles:
+                    self.alert_toggles[key] = bool(val)
+            if "loitering" in updates:
+                self.config.update({"modules": {"loitering": bool(self.alert_toggles["loitering"])}})
+
+        if persist:
+            try:
+                now_str = time.strftime("%Y-%m-%dT%H:%M:%S")
+                SystemSetting.objects.update_or_create(
+                    key="alertToggles",
+                    defaults={"value": dict(self.alert_toggles), "updated_at": now_str},
+                )
+                if "loitering" in (updates or {}):
+                    SystemSetting.objects.update_or_create(
+                        key="loiteringSettings",
+                        defaults={"value": self.get_loitering_settings(), "updated_at": now_str},
+                    )
+            except Exception as exc:
+                logger.debug(f"Could not persist alertToggles: {exc}")
+        return self.get_alert_toggles()
+
+    def _load_loitering_settings(self):
+        """Hydrates persisted loitering alert enable flag & thresholds from SystemSetting."""
+        try:
+            row = SystemSetting.objects.filter(key="loiteringSettings").first()
+            if row and isinstance(row.value, dict):
+                val = row.value
+                enabled = bool(val.get("enabled", False))
+                self.config.modules["loitering"] = enabled
+                self.alert_toggles["loitering"] = enabled
+                if "timeThreshold" in val:
+                    self.loitering_time_threshold = max(1.0, min(3600.0, float(val["timeThreshold"])))
+                if "distanceThreshold" in val:
+                    self.loitering_distance_threshold = max(10.0, min(500.0, float(val["distanceThreshold"])))
+        except Exception as exc:
+            logger.debug(f"Could not load persisted loiteringSettings (using disabled default): {exc}")
+
+    def get_loitering_settings(self) -> Dict[str, Any]:
+        return {
+            "enabled": bool(self.alert_toggles.get("loitering", False)),
+            "timeThreshold": round(float(self.loitering_time_threshold), 1),
+            "distanceThreshold": round(float(self.loitering_distance_threshold), 1),
+        }
+
+    def apply_loitering_settings(
+        self,
+        enabled: bool = None,
+        time_threshold: float = None,
+        distance_threshold: float = None,
+        camera_id: str = None,
+        persist: bool = True,
+    ) -> Dict[str, Any]:
+        """Updates loitering alert enable flag & thresholds globally (or for a camera) and persists to DB."""
+        if enabled is not None:
+            flag = bool(enabled)
+            self.config.update({"modules": {"loitering": flag}})
+            self.alert_toggles["loitering"] = flag
+        if time_threshold is not None:
+            self.loitering_time_threshold = max(1.0, min(3600.0, float(time_threshold)))
+        if distance_threshold is not None:
+            self.loitering_distance_threshold = max(10.0, min(500.0, float(distance_threshold)))
+
+        with self._contexts_lock:
+            targets = (
+                [self._contexts[camera_id]]
+                if camera_id and camera_id in self._contexts
+                else list(self._contexts.values())
+            )
+            for ctx in targets:
+                if time_threshold is not None:
+                    ctx.loitering_detector.time_threshold = self.loitering_time_threshold
+                    for st in ctx.loitering_detector.person_states.values():
+                        st.alert_triggered = False
+                        st.is_loitering = False
+                if distance_threshold is not None:
+                    ctx.loitering_detector.distance_threshold = self.loitering_distance_threshold
+
+        result = self.get_loitering_settings()
+        if persist:
+            try:
+                now_str = time.strftime("%Y-%m-%dT%H:%M:%S")
+                SystemSetting.objects.update_or_create(
+                    key="loiteringSettings",
+                    defaults={
+                        "value": result,
+                        "updated_at": now_str,
+                    },
+                )
+                SystemSetting.objects.update_or_create(
+                    key="alertToggles",
+                    defaults={
+                        "value": dict(self.alert_toggles),
+                        "updated_at": now_str,
+                    },
+                )
+            except Exception as exc:
+                logger.debug(f"Could not persist loiteringSettings: {exc}")
+        return result
 
     def apply_config(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Updates runtime module toggles and/or Shop-Lite / Balanced / Accurate preset."""
@@ -314,13 +479,16 @@ class AIEngineService:
 
     def _persist_alert(self, alert_data: Dict[str, Any]):
         """Persists AI-generated alert with forensic snapshot to DB and broadcasts over WebSockets."""
+        behavior = alert_data.get("behavior", "Suspicious Activity Detected")
+        if not self.is_alert_enabled(behavior):
+            logger.debug(f"Alert suppressed by toggle setting: {behavior}")
+            return None
         try:
             new_id = alert_data.get("id") or f"TR-{uuid.uuid4().hex[:6].upper()}"
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%S")
             now_time = time.strftime("%I:%M %p")
             cam_id = alert_data.get("camera", self.active_camera_id)
             person_id = alert_data.get("personId", "TRK-UNKNOWN")
-            behavior = alert_data.get("behavior", "Suspicious Activity Detected")
             risk_score = alert_data.get("riskScore", 85)
             severity = alert_data.get("severity", "HIGH")
             desc = alert_data.get("description", "Automated AI anomaly detection flagged behavioral deviation.")
@@ -399,7 +567,11 @@ class AIEngineService:
             logger.error(f"Failed to persist AI alert to Django database: {exc}")
             return alert_data
 
-    def _handle_loitering_alert(self, alert_data: Dict[str, Any], camera_id: str = None):
+    def _handle_loitering_alert(self, alert_data: Dict[str, Any], camera_id: str = None, force: bool = False):
+        # Hard safety guard: never generate loitering alerts unless explicitly enabled
+        if not force and not self.config.is_enabled("loitering"):
+            logger.debug("Loitering alert suppressed because loitering alerts are disabled.")
+            return
         target_cam = camera_id or alert_data.get("camera") or self.active_camera_id
         logger.info(f"AI Engine emitted Loitering Alert on {target_cam}: {alert_data}")
         tid = alert_data.get("track_id", "Unknown")

@@ -23,7 +23,7 @@ const MODULE_LABELS = {
   object_detection: "Object Detection (COCO)",
   tracking: "Multi-Object Tracking (Kalman-IoU)",
   weapon_detection: "Weapon Detection (COCO / Custom)",
-  loitering: "Loitering Dwell Detection",
+  loitering: "Loitering Alerts (Off by default — set time in Settings)",
   behavior: "Kinetic Behavior (Fall/Run/Fight/Chase)",
   zone_monitoring: "Restricted Zones & Tripwires",
   crowd_analysis: "Crowd Density, Queue & Flow",

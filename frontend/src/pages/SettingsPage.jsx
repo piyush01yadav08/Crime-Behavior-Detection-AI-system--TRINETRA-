@@ -6,6 +6,7 @@ import DeviceCameraModal from "../components/camera/DeviceCameraModal";
 import CameraPairingModal from "../components/camera/CameraPairingModal";
 import ModelTrainingPanel from "../components/settings/ModelTrainingPanel";
 import { cameraService } from "../services/cameraService";
+import { streamService } from "../services/streamService";
 import { api } from "../services/api";
 import {
   User,
@@ -74,6 +75,27 @@ export function SettingsPage() {
     requireOperatorAck: true,
   });
 
+  const [loiteringSettings, setLoiteringSettings] = useState({
+    enabled: false,
+    timeThreshold: 30,
+    distanceThreshold: 60,
+  });
+  const [loiteringSavedMsg, setLoiteringSavedMsg] = useState("");
+
+  const [alertToggleDefs, setAlertToggleDefs] = useState([]);
+  const [alertToggles, setAlertToggles] = useState({
+    weapon: true,
+    fight: true,
+    crowd_panic: true,
+    restricted_area: true,
+    aggression: true,
+    fall: true,
+    pursuit: true,
+    running: true,
+    loitering: false,
+  });
+  const [togglesSavedMsg, setTogglesSavedMsg] = useState("");
+
   const [notifications, setNotifications] = useState({
     desktopPush: true,
     emailDigest: true,
@@ -108,9 +130,29 @@ export function SettingsPage() {
         if (saved.profile) setProfile((p) => ({ ...p, ...saved.profile }));
         if (saved.cameraSettings) setCameraSettings((c) => ({ ...c, ...saved.cameraSettings }));
         if (saved.alertPreferences) setAlertPreferences((a) => ({ ...a, ...saved.alertPreferences }));
+        if (saved.loiteringSettings) setLoiteringSettings((l) => ({ ...l, ...saved.loiteringSettings }));
         if (saved.notifications) setNotifications((n) => ({ ...n, ...saved.notifications }));
         if (saved.systemSettings) setSystemSettings((s) => ({ ...s, ...saved.systemSettings }));
         if (saved.appearance) setAppearance((ap) => ({ ...ap, ...saved.appearance }));
+      }
+    }).catch(() => {});
+
+    // Fetch live per-behavior ON/OFF alert toggles
+    streamService.getAlertToggles().then((res) => {
+      if (res && typeof res === "object") {
+        if (res.toggles) setAlertToggles((prev) => ({ ...prev, ...res.toggles }));
+        if (Array.isArray(res.definitions)) setAlertToggleDefs(res.definitions);
+      }
+    }).catch(() => {});
+
+    // Fetch live loitering alert rule state from AI engine
+    streamService.getLoiteringSettings().then((ls) => {
+      if (ls && typeof ls === "object") {
+        setLoiteringSettings((prev) => ({
+          enabled: typeof ls.enabled === "boolean" ? ls.enabled : prev.enabled,
+          timeThreshold: typeof ls.timeThreshold === "number" ? ls.timeThreshold : prev.timeThreshold,
+          distanceThreshold: typeof ls.distanceThreshold === "number" ? ls.distanceThreshold : prev.distanceThreshold,
+        }));
       }
     }).catch(() => {});
 
@@ -171,6 +213,12 @@ export function SettingsPage() {
         api.post("/settings/profile", profile),
         api.post("/settings/cameraSettings", cameraSettings),
         api.post("/settings/alertPreferences", alertPreferences),
+        streamService.updateAlertToggles(alertToggles),
+        streamService.updateLoiteringSettings(
+          loiteringSettings.distanceThreshold,
+          loiteringSettings.timeThreshold,
+          alertToggles.loitering
+        ),
         api.post("/settings/notifications", notifications),
         api.post("/settings/systemSettings", systemSettings),
         api.post("/settings/appearance", appearance),
@@ -573,6 +621,279 @@ export function SettingsPage() {
                   onChange={(e) => setAlertPreferences({ ...alertPreferences, highRiskThreshold: Number(e.target.value) })}
                   className="w-full accent-orange-400 cursor-pointer"
                 />
+              </div>
+            </div>
+
+            {/* ALL-BEHAVIOR ON/OFF ALERT TOGGLES */}
+            <div className="p-4 rounded-xl bg-[#070d1c] border border-[#16274a] space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Behavior Alert Toggles (ON / OFF)
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    Turn individual alert types on or off globally across all cameras. Disabled alerts are never saved to the database or pushed over WebSocket.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                    {Object.values(alertToggles).filter(Boolean).length} / {Object.keys(alertToggles).length} ON
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = Object.fromEntries(Object.keys(alertToggles).map((k) => [k, true]));
+                      setAlertToggles(next);
+                      setLoiteringSettings((l) => ({ ...l, enabled: true }));
+                    }}
+                    className="px-2 py-1 rounded-lg bg-[#091122] border border-[#172748] text-[10px] text-emerald-300 hover:border-emerald-500/40"
+                  >
+                    All On
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = Object.fromEntries(Object.keys(alertToggles).map((k) => [k, false]));
+                      setAlertToggles(next);
+                      setLoiteringSettings((l) => ({ ...l, enabled: false }));
+                    }}
+                    className="px-2 py-1 rounded-lg bg-[#091122] border border-[#172748] text-[10px] text-slate-300 hover:border-red-500/40"
+                  >
+                    All Off
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {(alertToggleDefs.length > 0
+                  ? alertToggleDefs
+                  : [
+                      { key: "weapon", label: "Weapon Detected", severity: "CRITICAL", description: "COCO weapons & custom firearms" },
+                      { key: "fight", label: "Fight / Altercation Detected", severity: "CRITICAL", description: "Sustained contact & agitation" },
+                      { key: "crowd_panic", label: "Crowd Panic Pattern", severity: "CRITICAL", description: "3+ subjects sprinting together" },
+                      { key: "restricted_area", label: "Restricted Area Violation", severity: "CRITICAL", description: "Zone entry or tripwire crossing" },
+                      { key: "aggression", label: "Aggressive Interaction", severity: "HIGH", description: "Rapid closing convergence" },
+                      { key: "fall", label: "Fall / Collapse Detected", severity: "HIGH", description: "Horizontal collapse >= 1.5s" },
+                      { key: "pursuit", label: "Pursuit / Chase Detection", severity: "HIGH", description: "Aligned high-speed chase" },
+                      { key: "running", label: "Running / Sprinting Detected", severity: "MEDIUM", description: "Sustained running velocity" },
+                      { key: "loitering", label: "Loitering Pattern Confirmed", severity: "HIGH", description: "Custom dwell time threshold" },
+                    ]
+                ).map((item) => {
+                  const isOn = Boolean(alertToggles[item.key]);
+                  const sevClass =
+                    item.severity === "CRITICAL"
+                      ? "bg-red-500/20 text-red-300 border-red-500/30"
+                      : item.severity === "HIGH"
+                      ? "bg-orange-500/20 text-orange-300 border-orange-500/30"
+                      : "bg-amber-500/20 text-amber-300 border-amber-500/30";
+                  return (
+                    <label
+                      key={item.key}
+                      className={`flex items-start justify-between gap-2.5 p-3 rounded-xl border cursor-pointer transition ${
+                        isOn
+                          ? "bg-[#0a1428] border-cyan-500/40"
+                          : "bg-[#060b16] border-[#132038] opacity-70"
+                      }`}
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-white text-[11px] leading-tight">
+                            {item.label}
+                          </span>
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border ${sevClass}`}>
+                            {item.severity}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-400 leading-snug">{item.description}</p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={isOn}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setAlertToggles((prev) => ({ ...prev, [item.key]: checked }));
+                          if (item.key === "loitering") {
+                            setLoiteringSettings((l) => ({ ...l, enabled: checked }));
+                          }
+                        }}
+                        className="accent-cyan-400 w-4 h-4 mt-0.5 shrink-0"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] font-mono text-emerald-300">{togglesSavedMsg}</span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await streamService.updateAlertToggles(alertToggles);
+                    if (res && res.toggles) {
+                      setAlertToggles((prev) => ({ ...prev, ...res.toggles }));
+                      setLoiteringSettings((l) => ({ ...l, enabled: Boolean(res.toggles.loitering) }));
+                      const onCount = Object.values(res.toggles).filter(Boolean).length;
+                      setTogglesSavedMsg(`Saved: ${onCount} / ${Object.keys(res.toggles).length} alerts enabled`);
+                      setTimeout(() => setTogglesSavedMsg(""), 3000);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 hover:bg-cyan-500/30 text-xs font-semibold transition"
+                >
+                  Apply Alert Toggles
+                </button>
+              </div>
+            </div>
+
+            {/* LOITERING ALERT TIMER CONTROL */}
+            <div className="p-4 rounded-xl bg-[#070d1c] border border-cyan-500/30 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Loitering Alert Rules
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    Disabled by default so no unwanted loitering alerts fire. Enable and choose the exact duration a person must stay in one spot before triggering an alert.
+                  </p>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-bold border shrink-0 ${
+                    loiteringSettings.enabled
+                      ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                      : "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                  }`}
+                >
+                  {loiteringSettings.enabled
+                    ? `ACTIVE (${loiteringSettings.timeThreshold}s)`
+                    : "OFF — NO ALERTS"}
+                </span>
+              </div>
+
+              <label className="flex items-center gap-3 p-3 rounded-xl bg-[#091122] border border-[#16274a] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={loiteringSettings.enabled}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setLoiteringSettings({ ...loiteringSettings, enabled: checked });
+                    setAlertToggles((prev) => ({ ...prev, loitering: checked }));
+                  }}
+                  className="accent-cyan-400 w-4 h-4 rounded"
+                />
+                <div>
+                  <p className="font-semibold text-white">Enable Loitering Alerts</p>
+                  <p className="text-slate-400 text-[11px]">
+                    When unchecked, zero loitering alerts are generated across all cameras.
+                  </p>
+                </div>
+              </label>
+
+              <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${loiteringSettings.enabled ? "" : "opacity-60"}`}>
+                <div className="space-y-2">
+                  <label className="block text-slate-300 font-medium">
+                    Alert After Staying Still For:{" "}
+                    <span className="text-cyan-300 font-mono font-bold">
+                      {loiteringSettings.timeThreshold} seconds
+                    </span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min="5"
+                      max="300"
+                      step="5"
+                      value={Math.min(300, Math.max(5, loiteringSettings.timeThreshold))}
+                      onChange={(e) =>
+                        setLoiteringSettings({
+                          ...loiteringSettings,
+                          timeThreshold: Number(e.target.value),
+                        })
+                      }
+                      className="flex-1 accent-cyan-400 cursor-pointer"
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      max="3600"
+                      value={loiteringSettings.timeThreshold}
+                      onChange={(e) =>
+                        setLoiteringSettings({
+                          ...loiteringSettings,
+                          timeThreshold: Math.max(1, Math.min(3600, Number(e.target.value) || 1)),
+                        })
+                      }
+                      className="w-20 px-2.5 py-1.5 rounded-lg bg-[#091122] border border-[#172748] text-white font-mono text-center"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[15, 30, 60, 120, 300].map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() =>
+                          setLoiteringSettings({ ...loiteringSettings, timeThreshold: sec })
+                        }
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-mono border transition ${
+                          Number(loiteringSettings.timeThreshold) === sec
+                            ? "bg-cyan-500/20 text-cyan-300 border-cyan-400/50"
+                            : "bg-[#091122] text-slate-400 border-[#172748] hover:text-white"
+                        }`}
+                      >
+                        {sec < 60 ? `${sec}s` : `${sec / 60}m`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-slate-300 font-medium">
+                    Movement Radius (px):{" "}
+                    <span className="text-cyan-300 font-mono font-bold">
+                      {loiteringSettings.distanceThreshold} px
+                    </span>
+                  </label>
+                  <input
+                    type="range"
+                    min="20"
+                    max="200"
+                    step="5"
+                    value={Math.min(200, Math.max(20, loiteringSettings.distanceThreshold))}
+                    onChange={(e) =>
+                      setLoiteringSettings({
+                        ...loiteringSettings,
+                        distanceThreshold: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-cyan-400 cursor-pointer"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    A person must stay inside this radius for the full time above to trigger an alert.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] font-mono text-emerald-300">{loiteringSavedMsg}</span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await streamService.updateLoiteringSettings(
+                      loiteringSettings.distanceThreshold,
+                      loiteringSettings.timeThreshold,
+                      loiteringSettings.enabled
+                    );
+                    if (res) {
+                      setLoiteringSavedMsg(
+                        res.enabled
+                          ? `Saved: Alert after ${res.timeThreshold}s`
+                          : "Saved: Loitering alerts disabled"
+                      );
+                      setTimeout(() => setLoiteringSavedMsg(""), 3000);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 hover:bg-cyan-500/30 text-xs font-semibold transition"
+                >
+                  Apply Loitering Settings
+                </button>
               </div>
             </div>
 
