@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Modal from "../ui/Modal";
 import Button from "../ui/Button";
-import { streamService } from "../../services/streamService";
+import { deviceCameraSession } from "../../services/deviceCameraSession";
 import {
   Camera,
   Laptop,
@@ -19,46 +19,6 @@ import {
 const SECURE_CONTEXT_ERROR =
   "Camera access requires HTTPS or http://localhost. On a mobile phone over LAN, open TRINETRA via HTTPS (or use port forwarding).";
 
-function mapMediaError(err) {
-  const name = err?.name || "";
-  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-    return {
-      code: "denied",
-      title: "Camera Permission Denied",
-      message:
-        "Browser blocked camera access. Allow Camera permission in your browser site settings (lock icon in the address bar) and click Retry.",
-    };
-  }
-  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-    return {
-      code: "not_found",
-      title: "No Camera Detected",
-      message:
-        "No integrated or external camera was found on this device. Connect a webcam or switch to a device with a camera.",
-    };
-  }
-  if (name === "NotReadableError" || name === "TrackStartError") {
-    return {
-      code: "busy",
-      title: "Camera Already In Use",
-      message:
-        "Another application (Zoom, Teams, Camera app, or another browser tab) is using the camera. Close it and try again.",
-    };
-  }
-  if (name === "OverconstrainedError") {
-    return {
-      code: "constraint",
-      title: "Requested Camera Unavailable",
-      message: "The selected camera lens is unavailable on this device. Try switching camera mode.",
-    };
-  }
-  return {
-    code: "unknown",
-    title: "Could Not Connect Camera",
-    message: err?.message || "Unexpected error while requesting camera access.",
-  };
-}
-
 export function DeviceCameraModal({
   isOpen,
   onClose,
@@ -66,261 +26,78 @@ export function DeviceCameraModal({
   defaultCameraId = "CAM-02",
   onConnected,
 }) {
-  const [sourcePreset, setSourcePreset] = useState("pc"); // "pc" | "mobile_rear" | "mobile_front"
-  const [facingMode, setFacingMode] = useState("user"); // "user" | "environment"
-  const [devices, setDevices] = useState([]);
-  const [selectedDeviceId, setSelectedDeviceId] = useState("");
-  const [targetCameraId, setTargetCameraId] = useState(defaultCameraId || "CAM-02");
-
-  // Permission / Connection states: "idle" | "requesting" | "connected" | "error"
-  const [status, setStatus] = useState("idle");
-  const [errorInfo, setErrorInfo] = useState(null);
-  const [activeTrackLabel, setActiveTrackLabel] = useState("");
-  const [isMirrored, setIsMirrored] = useState(false);
-
-  // Backend AI frame streaming state
-  const [streamToAi, setStreamToAi] = useState(true);
-  const [framesSent, setFramesSent] = useState(0);
-  const [uploadError, setUploadError] = useState(null);
-  const [aiTelemetry, setAiTelemetry] = useState(null);
-
+  const [session, setSession] = useState(() => deviceCameraSession.getState());
   const videoRef = useRef(null);
-  const canvasRef = useRef(null);
-  const streamRef = useRef(null);
-  const uploadInFlightRef = useRef(false);
 
-  const stopTracks = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    setActiveTrackLabel("");
-  }, []);
+  const {
+    sourcePreset,
+    facingMode,
+    devices,
+    selectedDeviceId,
+    targetCameraId,
+    status,
+    errorInfo,
+    activeTrackLabel,
+    isMirrored,
+    streamToAi,
+    framesSent,
+    uploadError,
+    aiTelemetry,
+    stream,
+  } = session;
 
-  const refreshDevices = useCallback(async () => {
-    if (!navigator?.mediaDevices?.enumerateDevices) return [];
-    try {
-      const all = await navigator.mediaDevices.enumerateDevices();
-      const videoInputs = all.filter((d) => d.kind === "videoinput");
-      setDevices(videoInputs);
-      return videoInputs;
-    } catch {
-      return [];
-    }
-  }, []);
-
-  const connectCamera = useCallback(
-    async ({ deviceId = "", desiredFacing = facingMode } = {}) => {
-      if (typeof window !== "undefined" && !window.isSecureContext) {
-        setStatus("error");
-        setErrorInfo({
-          code: "insecure",
-          title: "HTTPS Required for Mobile Camera",
-          message: SECURE_CONTEXT_ERROR,
-        });
-        return;
-      }
-
-      if (!navigator?.mediaDevices?.getUserMedia) {
-        setStatus("error");
-        setErrorInfo({
-          code: "unsupported",
-          title: "Camera API Not Supported",
-          message: "This browser does not support WebRTC getUserMedia camera access.",
-        });
-        return;
-      }
-
-      setStatus("requesting");
-      setErrorInfo(null);
-      setUploadError(null);
-      stopTracks();
-
-      const videoConstraints = deviceId
-        ? { deviceId: { exact: deviceId }, width: { ideal: 640 }, height: { ideal: 360 } }
-        : { facingMode: { ideal: desiredFacing }, width: { ideal: 640 }, height: { ideal: 360 } };
-
-      try {
-        const mediaStream = await navigator.mediaDevices.getUserMedia({
-          video: videoConstraints,
-          audio: false,
-        });
-
-        streamRef.current = mediaStream;
-        const track = mediaStream.getVideoTracks()[0];
-        if (track) {
-          track.onended = () => {
-            if (streamRef.current === mediaStream) {
-              stopTracks();
-              setStatus("error");
-              setErrorInfo({
-                code: "ended",
-                title: "Camera Disconnected",
-                message:
-                  "Your device or browser ended the camera stream (unplugged, switched app, or permission revoked). Click Retry to reconnect.",
-              });
-            }
-          };
-        }
-        const label = track?.label || "Connected Camera";
-        setActiveTrackLabel(label);
-
-        if (videoRef.current) {
-          videoRef.current.srcObject = mediaStream;
-          await videoRef.current.play().catch(() => {});
-        }
-
-        const list = await refreshDevices();
-        const activeSettings = track?.getSettings?.() || {};
-        if (activeSettings.deviceId) {
-          setSelectedDeviceId(activeSettings.deviceId);
-        } else if (list.length > 0 && !deviceId) {
-          setSelectedDeviceId(list[0].deviceId);
-        }
-
-        setFramesSent(0);
-        setStatus("connected");
-        if (onConnected) {
-          onConnected({
-            cameraId: targetCameraId,
-            label,
-            deviceId: activeSettings.deviceId || deviceId || "",
-          });
-        }
-      } catch (err) {
-        stopTracks();
-        setStatus("error");
-        setErrorInfo(mapMediaError(err));
-      }
-    },
-    [facingMode, onConnected, refreshDevices, stopTracks, targetCameraId]
-  );
-
-  // Stop camera cleanly when modal closes or component unmounts
+  // Subscribe to persistent camera session updates (never stops tracks on unmount/close!)
   useEffect(() => {
-    if (!isOpen) {
-      stopTracks();
-      return undefined;
-    }
-    return () => {
-      stopTracks();
-    };
-  }, [isOpen, stopTracks]);
+    const unsub = deviceCameraSession.subscribe((next) => setSession(next));
+    setSession(deviceCameraSession.getState());
+    return unsub;
+  }, []);
 
-  // Keep targetCameraId synced if defaultCameraId changes while disconnected
+  // Keep targetCameraId synced with defaultCameraId only while disconnected
   useEffect(() => {
     if (defaultCameraId && status !== "connected") {
-      setTargetCameraId(defaultCameraId);
+      deviceCameraSession.setTargetCameraId(defaultCameraId);
     }
   }, [defaultCameraId, status]);
 
-  // Adaptive frame uploader -> pushes real JPEG frames to TRINETRA backend AI pipeline
+  // Attach/re-attach the live MediaStream whenever the modal opens or stream changes
   useEffect(() => {
-    if (!isOpen || status !== "connected" || !streamToAi) return undefined;
-
-    const canvas = canvasRef.current || document.createElement("canvas");
-    canvasRef.current = canvas;
-    let cancelled = false;
-
-    const tick = async () => {
-      if (cancelled || uploadInFlightRef.current) return;
-      const video = videoRef.current;
-      if (!video || video.readyState < 2 || video.videoWidth === 0) return;
-
-      const maxW = 640;
-      const scale = Math.min(1, maxW / video.videoWidth);
-      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-      uploadInFlightRef.current = true;
-      canvas.toBlob(
-        async (blob) => {
-          try {
-            if (!blob || cancelled) return;
-            const res = await streamService.ingestFrame(blob, targetCameraId);
-            if (cancelled) return;
-            if (res && res.status === "ok") {
-              setFramesSent((n) => n + 1);
-              setUploadError(null);
-              if (res.telemetry) setAiTelemetry(res.telemetry);
-            } else {
-              setUploadError(res?.error || "Backend AI ingest rejected frame.");
-            }
-          } finally {
-            uploadInFlightRef.current = false;
-          }
-        },
-        "image/jpeg",
-        0.72
-      );
-    };
-
-    const interval = setInterval(tick, 280); // ~3.5 FPS adaptive backpressure
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-      uploadInFlightRef.current = false;
-    };
-  }, [isOpen, status, streamToAi, targetCameraId]);
-
-  const handleSelectPreset = (preset) => {
-    setSourcePreset(preset);
-    if (preset === "mobile_rear") {
-      setFacingMode("environment");
-      setIsMirrored(false);
-    } else if (preset === "mobile_front") {
-      setFacingMode("user");
-      setIsMirrored(true);
-    } else {
-      setFacingMode("user");
-      setIsMirrored(false);
+    const video = videoRef.current;
+    if (!isOpen || !video) return;
+    if (stream && status === "connected") {
+      if (video.srcObject !== stream) {
+        video.srcObject = stream;
+      }
+      video.play().catch(() => {});
+    } else if (video.srcObject) {
+      video.srcObject = null;
     }
-  };
+  }, [isOpen, stream, status]);
 
-  const handleFlipCamera = () => {
-    const nextFacing = facingMode === "user" ? "environment" : "user";
-    setFacingMode(nextFacing);
-    setSourcePreset(nextFacing === "environment" ? "mobile_rear" : "mobile_front");
-    setIsMirrored(nextFacing === "user");
-    connectCamera({ desiredFacing: nextFacing });
-  };
-
-  const handleDeviceChange = (newDeviceId) => {
-    setSelectedDeviceId(newDeviceId);
-    if (status === "connected") {
-      connectCamera({ deviceId: newDeviceId });
+  const handleConnect = async (opts = {}) => {
+    const ok = await deviceCameraSession.connect({
+      desiredFacing: opts.desiredFacing ?? facingMode,
+      deviceId: opts.deviceId ?? "",
+      cameraId: targetCameraId || defaultCameraId || "CAM-02",
+    });
+    if (ok && onConnected) {
+      const latest = deviceCameraSession.getState();
+      onConnected({
+        cameraId: latest.targetCameraId,
+        label: latest.activeTrackLabel,
+        deviceId: latest.selectedDeviceId,
+      });
     }
   };
 
   const handleDisconnect = () => {
-    stopTracks();
-    setStatus("idle");
-    setAiTelemetry(null);
-    setFramesSent(0);
-    setUploadError(null);
+    deviceCameraSession.disconnect();
   };
 
-  const handleSaveSnapshot = () => {
-    const video = videoRef.current;
-    if (!video || video.videoWidth === 0) return;
-    const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0);
-    const link = document.createElement("a");
-    link.href = canvas.toDataURL("image/jpeg", 0.9);
-    link.download = `${targetCameraId}_device_snapshot_${new Date().toISOString().replace(/[:.]/g, "-")}.jpg`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleCloseKeepAlive = () => {
+    // Intentionally keep the camera session running in background;
+    // user stops it only via "Disconnect Camera".
+    onClose();
   };
 
   const isInsecureHttp = typeof window !== "undefined" && !window.isSecureContext;
@@ -328,10 +105,7 @@ export function DeviceCameraModal({
   return (
     <Modal
       isOpen={isOpen}
-      onClose={() => {
-        stopTracks();
-        onClose();
-      }}
+      onClose={handleCloseKeepAlive}
       title="Connect PC / Mobile Integrated Camera"
       subtitle="Grant browser camera permission to stream your webcam or phone camera into TRINETRA AI"
       maxWidth="max-w-3xl"
@@ -339,7 +113,11 @@ export function DeviceCameraModal({
         <div className="w-full flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400">
             <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>Keep this window open while streaming (closing disconnects camera). Use Pair via QR for background streaming.</span>
+            <span>
+              {status === "connected"
+                ? "Closing this window keeps the camera live. Click Disconnect Camera to stop."
+                : "Camera stays live in the background until you click Disconnect Camera."}
+            </span>
           </div>
           <div className="flex items-center gap-2">
             {status === "connected" && (
@@ -355,12 +133,9 @@ export function DeviceCameraModal({
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => {
-                stopTracks();
-                onClose();
-              }}
+              onClick={handleCloseKeepAlive}
             >
-              Close
+              {status === "connected" ? "Hide (Keep Live)" : "Close"}
             </Button>
           </div>
         </div>
@@ -406,7 +181,7 @@ export function DeviceCameraModal({
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => handleSelectPreset(opt.id)}
+                onClick={() => deviceCameraSession.setSourcePreset(opt.id)}
                 className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 ${
                   active
                     ? "bg-cyan-500/15 border-cyan-400/70 text-white"
@@ -431,7 +206,7 @@ export function DeviceCameraModal({
             </label>
             <select
               value={targetCameraId}
-              onChange={(e) => setTargetCameraId(e.target.value)}
+              onChange={(e) => deviceCameraSession.setTargetCameraId(e.target.value)}
               className="w-full px-3 py-1.5 rounded-lg bg-[#091122] border border-[#172748] text-white font-mono text-[11px] focus:outline-none focus:border-cyan-400"
             >
               {(cameras.length > 0 ? cameras : [{ id: defaultCameraId || "CAM-02", name: "Default Node" }]).map(
@@ -449,7 +224,7 @@ export function DeviceCameraModal({
               <input
                 type="checkbox"
                 checked={streamToAi}
-                onChange={(e) => setStreamToAi(e.target.checked)}
+                onChange={(e) => deviceCameraSession.setStreamToAi(e.target.checked)}
                 className="accent-cyan-400 w-4 h-4"
               />
               <div>
@@ -489,12 +264,12 @@ export function DeviceCameraModal({
                     ? "mobile rear camera"
                     : "mobile front camera"}
                 </strong>
-                . You can disconnect or revoke access at any time.
+                . Closing this window keeps it live until you click <strong className="text-slate-200">Disconnect Camera</strong>.
               </p>
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => connectCamera({ desiredFacing: facingMode })}
+                onClick={() => handleConnect({ desiredFacing: facingMode })}
                 icon={<Camera className="w-4 h-4" />}
               >
                 Grant Camera Permission &amp; Connect
@@ -524,7 +299,7 @@ export function DeviceCameraModal({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => connectCamera({ desiredFacing: facingMode })}
+                onClick={() => handleConnect({ desiredFacing: facingMode })}
                 icon={<RefreshCw className="w-3.5 h-3.5" />}
               >
                 Retry Permission Request
@@ -544,7 +319,7 @@ export function DeviceCameraModal({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleFlipCamera}
+                    onClick={() => deviceCameraSession.flipCamera()}
                     className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-mono flex items-center gap-1"
                     title="Switch Front / Rear camera"
                   >
@@ -553,7 +328,7 @@ export function DeviceCameraModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setIsMirrored((m) => !m)}
+                    onClick={() => deviceCameraSession.setIsMirrored(!isMirrored)}
                     className={`px-2 py-1 rounded-lg text-[10px] font-mono flex items-center gap-1 ${
                       isMirrored
                         ? "bg-cyan-500/25 text-cyan-200 border border-cyan-500/50"
@@ -566,7 +341,7 @@ export function DeviceCameraModal({
                   </button>
                   <button
                     type="button"
-                    onClick={handleSaveSnapshot}
+                    onClick={() => deviceCameraSession.saveSnapshot(videoRef.current)}
                     className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-mono flex items-center gap-1"
                     title="Save Snapshot JPEG"
                   >
@@ -593,7 +368,7 @@ export function DeviceCameraModal({
             </label>
             <select
               value={selectedDeviceId}
-              onChange={(e) => handleDeviceChange(e.target.value)}
+              onChange={(e) => deviceCameraSession.selectDevice(e.target.value)}
               className="flex-1 px-3 py-1.5 rounded-lg bg-[#091122] border border-[#172748] text-white font-mono text-[11px] focus:outline-none focus:border-cyan-400"
             >
               {devices.map((d, idx) => (

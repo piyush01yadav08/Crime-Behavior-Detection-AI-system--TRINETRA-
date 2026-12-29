@@ -4,6 +4,7 @@ import { cameraService } from "../services/cameraService.js";
 import { alertService } from "../services/alertService.js";
 import { analyticsService } from "../services/analyticsService.js";
 import { wsService } from "../services/websocketService.js";
+import { deviceCameraSession } from "../services/deviceCameraSession.js";
 
 describe("Frontend Service Layers", () => {
   test("cameraService.getAll returns cameras list", async () => {
@@ -88,6 +89,46 @@ describe("Frontend Service Layers", () => {
     assert.strictEqual(found.behavior, "Unidentified Loitering Object");
 
     unsubAlert();
+  });
+
+  test("deviceCameraSession persists state across subscribers and stops tracks only on disconnect()", () => {
+    let stoppedCount = 0;
+    const fakeTrack = {
+      label: "Mock USB Camera",
+      onended: null,
+      stop: () => {
+        stoppedCount += 1;
+      },
+      getSettings: () => ({ deviceId: "mock-dev-1" }),
+    };
+    const fakeStream = {
+      getTracks: () => [fakeTrack],
+      getVideoTracks: () => [fakeTrack],
+    };
+
+    const snapshots = [];
+    const unsubA = deviceCameraSession.subscribe((s) => snapshots.push(s));
+    deviceCameraSession._stream = fakeStream;
+    deviceCameraSession._emit({
+      status: "connected",
+      targetCameraId: "CAM-07",
+      activeTrackLabel: "Mock USB Camera",
+      framesSent: 42,
+    });
+
+    // Simulate modal closing / unsubscribing — camera MUST remain live
+    unsubA();
+    assert.strictEqual(deviceCameraSession.getState().status, "connected");
+    assert.strictEqual(deviceCameraSession.getState().framesSent, 42);
+    assert.strictEqual(stoppedCount, 0);
+
+    // Explicit disconnect() stops all tracks and resets state
+    deviceCameraSession.disconnect();
+    assert.strictEqual(stoppedCount, 1);
+    assert.strictEqual(deviceCameraSession.getState().status, "idle");
+    assert.strictEqual(deviceCameraSession.getStream(), null);
+    assert.strictEqual(deviceCameraSession.getState().framesSent, 0);
+    assert(snapshots.length >= 1);
   });
 });
 
