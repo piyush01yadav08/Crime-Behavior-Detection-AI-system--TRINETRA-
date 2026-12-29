@@ -92,6 +92,50 @@ class MultiModelAPITest(unittest.TestCase):
             self.assertGreaterEqual(data["framesAnalyzed"], 1)
             self.assertIn("summary", data)
 
+    def test_loitering_disabled_by_default_and_configurable(self):
+        from alerts.models import Alert, SystemSetting
+        from surveillance.services.ai_engine_service import ai_engine_service
+
+        SystemSetting.objects.filter(key="loiteringSettings").delete()
+        ai_engine_service.apply_loitering_settings(enabled=False, time_threshold=30.0, distance_threshold=60.0, persist=False)
+
+        get_res = self.client.get("/api/v1/stream/ai/loitering/settings")
+        self.assertEqual(get_res.status_code, 200)
+        self.assertFalse(get_res.json()["enabled"])
+
+        # Hard safety guard: no loitering alert persisted when disabled
+        before_count = Alert.objects.filter(behavior="Loitering Pattern Confirmed").count()
+        ai_engine_service._handle_loitering_alert({"track_id": 999, "dwell_time": 15.0}, camera_id="CAM-02")
+        after_count = Alert.objects.filter(behavior="Loitering Pattern Confirmed").count()
+        self.assertEqual(before_count, after_count)
+
+        # Invalid thresholds rejected with 400
+        bad = self.client.post("/api/v1/stream/ai/loitering/settings", {"timeThreshold": 0}, format="json")
+        self.assertEqual(bad.status_code, 400)
+        bad2 = self.client.post("/api/v1/stream/ai/loitering/settings", {"timeThreshold": "abc"}, format="json")
+        self.assertEqual(bad2.status_code, 400)
+
+        # User enables & sets custom time threshold -> persists to DB & propagates to context
+        upd = self.client.post(
+            "/api/v1/stream/ai/loitering/settings",
+            {"enabled": True, "timeThreshold": 45, "distanceThreshold": 80},
+            format="json",
+        )
+        self.assertEqual(upd.status_code, 200)
+        self.assertTrue(upd.json()["enabled"])
+        self.assertEqual(upd.json()["timeThreshold"], 45.0)
+        self.assertEqual(ai_engine_service.get_context("CAM-02").loitering_detector.time_threshold, 45.0)
+        row = SystemSetting.objects.get(key="loiteringSettings")
+        self.assertEqual(row.value["timeThreshold"], 45.0)
+        self.assertTrue(row.value["enabled"])
+
+        # Reset back to safe disabled default
+        self.client.post(
+            "/api/v1/stream/ai/loitering/settings",
+            {"enabled": False, "timeThreshold": 30, "distanceThreshold": 60},
+            format="json",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

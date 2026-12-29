@@ -26,7 +26,7 @@ from ai_engine.utils.constants import (
     BEHAVIOR_LOITERING,
     BEHAVIOR_RESTRICTED_AREA,
 )
-from alerts.models import Alert, ActivityLog
+from alerts.models import Alert, ActivityLog, SystemSetting
 from cameras.models import Camera, TrackedPerson
 from alerts.views import _broadcast_ws
 
@@ -40,8 +40,8 @@ class CameraPipelineContext:
         self.service = service
         self.tracker = PersonTracker()
         self.loitering_detector = LoiteringDetector(
-            distance_threshold=getattr(settings, "LOITERING_DISTANCE_THRESHOLD", 60.0),
-            time_threshold=getattr(settings, "LOITERING_TIME_THRESHOLD", 8.0),
+            distance_threshold=getattr(service, "loitering_distance_threshold", getattr(settings, "LOITERING_DISTANCE_THRESHOLD", 60.0)),
+            time_threshold=getattr(service, "loitering_time_threshold", getattr(settings, "LOITERING_TIME_THRESHOLD", 30.0)),
         )
         self.loitering_detector.on_loitering_alert = lambda payload: service._handle_loitering_alert(payload, camera_id=camera_id)
 
@@ -172,6 +172,78 @@ class AIEngineService:
         self._latency_samples = deque(maxlen=120)
         self._contexts_lock = threading.Lock()
         self._contexts: Dict[str, CameraPipelineContext] = {}
+
+        # Loitering alert defaults: DISABLED until operator explicitly enables & sets time threshold
+        self.loitering_time_threshold: float = float(getattr(settings, "LOITERING_TIME_THRESHOLD", 30.0))
+        self.loitering_distance_threshold: float = float(getattr(settings, "LOITERING_DISTANCE_THRESHOLD", 60.0))
+        self._load_loitering_settings()
+
+    def _load_loitering_settings(self):
+        """Hydrates persisted loitering alert enable flag & thresholds from SystemSetting."""
+        try:
+            row = SystemSetting.objects.filter(key="loiteringSettings").first()
+            if row and isinstance(row.value, dict):
+                val = row.value
+                enabled = bool(val.get("enabled", False))
+                self.config.modules["loitering"] = enabled
+                if "timeThreshold" in val:
+                    self.loitering_time_threshold = max(1.0, min(3600.0, float(val["timeThreshold"])))
+                if "distanceThreshold" in val:
+                    self.loitering_distance_threshold = max(10.0, min(500.0, float(val["distanceThreshold"])))
+        except Exception as exc:
+            logger.debug(f"Could not load persisted loiteringSettings (using disabled default): {exc}")
+
+    def get_loitering_settings(self) -> Dict[str, Any]:
+        return {
+            "enabled": bool(self.config.is_enabled("loitering")),
+            "timeThreshold": round(float(self.loitering_time_threshold), 1),
+            "distanceThreshold": round(float(self.loitering_distance_threshold), 1),
+        }
+
+    def apply_loitering_settings(
+        self,
+        enabled: bool = None,
+        time_threshold: float = None,
+        distance_threshold: float = None,
+        camera_id: str = None,
+        persist: bool = True,
+    ) -> Dict[str, Any]:
+        """Updates loitering alert enable flag & thresholds globally (or for a camera) and persists to DB."""
+        if enabled is not None:
+            self.config.update({"modules": {"loitering": bool(enabled)}})
+        if time_threshold is not None:
+            self.loitering_time_threshold = max(1.0, min(3600.0, float(time_threshold)))
+        if distance_threshold is not None:
+            self.loitering_distance_threshold = max(10.0, min(500.0, float(distance_threshold)))
+
+        with self._contexts_lock:
+            targets = (
+                [self._contexts[camera_id]]
+                if camera_id and camera_id in self._contexts
+                else list(self._contexts.values())
+            )
+            for ctx in targets:
+                if time_threshold is not None:
+                    ctx.loitering_detector.time_threshold = self.loitering_time_threshold
+                    for st in ctx.loitering_detector.person_states.values():
+                        st.alert_triggered = False
+                        st.is_loitering = False
+                if distance_threshold is not None:
+                    ctx.loitering_detector.distance_threshold = self.loitering_distance_threshold
+
+        result = self.get_loitering_settings()
+        if persist:
+            try:
+                SystemSetting.objects.update_or_create(
+                    key="loiteringSettings",
+                    defaults={
+                        "value": result,
+                        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    },
+                )
+            except Exception as exc:
+                logger.debug(f"Could not persist loiteringSettings: {exc}")
+        return result
 
     def apply_config(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Updates runtime module toggles and/or Shop-Lite / Balanced / Accurate preset."""
@@ -399,7 +471,11 @@ class AIEngineService:
             logger.error(f"Failed to persist AI alert to Django database: {exc}")
             return alert_data
 
-    def _handle_loitering_alert(self, alert_data: Dict[str, Any], camera_id: str = None):
+    def _handle_loitering_alert(self, alert_data: Dict[str, Any], camera_id: str = None, force: bool = False):
+        # Hard safety guard: never generate loitering alerts unless explicitly enabled
+        if not force and not self.config.is_enabled("loitering"):
+            logger.debug("Loitering alert suppressed because loitering alerts are disabled.")
+            return
         target_cam = camera_id or alert_data.get("camera") or self.active_camera_id
         logger.info(f"AI Engine emitted Loitering Alert on {target_cam}: {alert_data}")
         tid = alert_data.get("track_id", "Unknown")

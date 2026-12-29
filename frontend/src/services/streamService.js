@@ -91,12 +91,28 @@ class StreamService {
     }
   }
 
-  async updateLoiteringSettings(distanceThreshold, timeThreshold) {
+  async getLoiteringSettings() {
     try {
-      return await api.post("/stream/ai/loitering/settings", {
-        distanceThreshold,
-        timeThreshold,
-      });
+      return await api.get("/stream/ai/loitering/settings");
+    } catch (e) {
+      console.warn("Could not load loitering settings:", e);
+      return null;
+    }
+  }
+
+  async updateLoiteringSettings(distanceThreshold, timeThreshold, enabled = null) {
+    try {
+      const payload = {};
+      if (distanceThreshold !== undefined && distanceThreshold !== null) {
+        payload.distanceThreshold = Number(distanceThreshold);
+      }
+      if (timeThreshold !== undefined && timeThreshold !== null) {
+        payload.timeThreshold = Number(timeThreshold);
+      }
+      if (enabled !== null && enabled !== undefined) {
+        payload.enabled = Boolean(enabled);
+      }
+      return await api.post("/stream/ai/loitering/settings", payload);
     } catch (e) {
       console.warn("Could not update loitering settings:", e);
       return null;

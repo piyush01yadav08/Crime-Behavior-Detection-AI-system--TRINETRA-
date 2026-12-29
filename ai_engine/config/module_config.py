@@ -54,7 +54,7 @@ DEFAULT_MODULES: Dict[str, bool] = {
     "object_detection": True,
     "tracking": True,
     "weapon_detection": True,
-    "loitering": True,
+    "loitering": False,             # Disabled by default; operator enables & sets dwell time in Settings
     "behavior": True,
     "zone_monitoring": True,
     "crowd_analysis": True,

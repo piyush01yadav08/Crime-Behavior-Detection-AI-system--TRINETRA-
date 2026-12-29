@@ -189,6 +189,7 @@ class AIStatusAPIView(APIView):
             "detectorStatus": ai_engine_service.detector.status,
             "modelPath": getattr(settings, "YOLO_MODEL_PATH", "ai_engine/models/yolov8s.pt"),
             "confidenceThreshold": getattr(settings, "CONFIDENCE_THRESHOLD", 0.45),
+            "loiteringEnabled": ai_engine_service.config.is_enabled("loitering"),
             "loiteringDistanceThreshold": ctx.loitering_detector.distance_threshold,
             "loiteringTimeThreshold": ctx.loitering_detector.time_threshold,
             "activeTrackingCount": len(ctx.loitering_detector.person_states),
@@ -254,26 +255,46 @@ class ZoneConfigAPIView(APIView):
 
 
 class LoiteringSettingsAPIView(APIView):
+    """Read or update loitering alert enable toggle & user-defined dwell time threshold (persisted in DB)."""
+    def get(self, request):
+        return Response(ai_engine_service.get_loitering_settings())
+
     def post(self, request):
         data = request.data or {}
         camera_id = data.get("cameraId") or data.get("camera_id")
-        targets = (
-            [ai_engine_service.get_context(camera_id)]
-            if camera_id
-            else [ai_engine_service.get_context(ai_engine_service.active_camera_id)]
-        )
-        for ctx in targets:
-            if "distanceThreshold" in data:
-                ctx.loitering_detector.distance_threshold = float(data["distanceThreshold"])
-            if "timeThreshold" in data:
-                ctx.loitering_detector.time_threshold = float(data["timeThreshold"])
 
-        active_ctx = targets[0]
-        return Response({
-            "status": "updated",
-            "distanceThreshold": active_ctx.loitering_detector.distance_threshold,
-            "timeThreshold": active_ctx.loitering_detector.time_threshold,
-        })
+        enabled = None
+        if "enabled" in data:
+            enabled = bool(data["enabled"])
+
+        time_threshold = None
+        if "timeThreshold" in data:
+            try:
+                val = float(data["timeThreshold"])
+            except (TypeError, ValueError):
+                return Response({"error": "timeThreshold must be a number (seconds)."}, status=status.HTTP_400_BAD_REQUEST)
+            if not (1.0 <= val <= 3600.0):
+                return Response({"error": "timeThreshold must be between 1 and 3600 seconds."}, status=status.HTTP_400_BAD_REQUEST)
+            time_threshold = val
+
+        distance_threshold = None
+        if "distanceThreshold" in data:
+            try:
+                val = float(data["distanceThreshold"])
+            except (TypeError, ValueError):
+                return Response({"error": "distanceThreshold must be a number (pixels)."}, status=status.HTTP_400_BAD_REQUEST)
+            if not (10.0 <= val <= 500.0):
+                return Response({"error": "distanceThreshold must be between 10 and 500 pixels."}, status=status.HTTP_400_BAD_REQUEST)
+            distance_threshold = val
+
+        updated = ai_engine_service.apply_loitering_settings(
+            enabled=enabled,
+            time_threshold=time_threshold,
+            distance_threshold=distance_threshold,
+            camera_id=camera_id,
+            persist=True,
+        )
+        return Response({"status": "updated", **updated})
 
 
 class TriggerLoiteringDemoAPIView(APIView):
