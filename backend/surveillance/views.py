@@ -29,6 +29,9 @@ class MJPEGStreamingResponse(StreamingHttpResponse):
             *args,
             **kwargs,
         )
+        self["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        self["Pragma"] = "no-cache"
+        self["X-Accel-Buffering"] = "no"
         self._async_gen = async_gen
 
     def __iter__(self):
@@ -69,8 +72,11 @@ def live_stream_feed(request, camera_id="CAM-02"):
         return HttpResponse(b"Unauthorized", status=401)
     stream_service.set_active_camera(camera_id)
     mode_param = request.GET.get("mode")
+    force_mode = request.GET.get("force_mode") == "1"
     if mode_param in ["webcam", "simulated", "browser"] and mode_param != stream_service.mode:
-        stream_service.set_mode(mode_param)
+        # Never let a passive viewer's default ?mode=webcam clobber an active browser/paired stream
+        if force_mode or not (mode_param == "webcam" and stream_service.has_fresh_browser_stream()):
+            stream_service.set_mode(mode_param)
 
     return MJPEGStreamingResponse(camera_id=camera_id)
 

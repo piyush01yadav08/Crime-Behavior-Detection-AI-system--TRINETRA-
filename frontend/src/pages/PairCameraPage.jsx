@@ -172,6 +172,16 @@ export function PairCameraPage() {
         audio: false,
       });
       streamRef.current = media;
+      const track = media.getVideoTracks?.()[0];
+      if (track) {
+        track.onended = () => {
+          if (streamRef.current === media) {
+            stopCamera();
+            setError("Camera was paused or disconnected by your device. Tap Accept again to resume.");
+            setPhase("prompt");
+          }
+        };
+      }
       if (videoRef.current) {
         videoRef.current.srcObject = media;
         await videoRef.current.play().catch(() => {});
@@ -251,6 +261,11 @@ export function PairCameraPage() {
 
         {phase === "prompt" && session && (
           <div className="space-y-4">
+            {error && (
+              <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[11px] text-center">
+                {error}
+              </div>
+            )}
             <div className="p-4 rounded-xl bg-[#070d1c] border border-cyan-500/30 space-y-2 text-center">
               <p className="text-xs text-slate-400">Incoming Camera Request</p>
               <p className="text-base font-bold text-white">{session.requesterName}</p>

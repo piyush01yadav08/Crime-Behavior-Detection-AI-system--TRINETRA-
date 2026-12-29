@@ -323,6 +323,50 @@ class ProductionFeaturesTest(TestCase):
         self.assertEqual(del_res.status_code, 200)
         self.assertNotIn("ZONE-SERVER", [z["id"] for z in del_res.json()["zones"]])
 
+    def test_stream_stability_anti_clobber_and_headers(self):
+        import time
+        from surveillance.services.stream_service import ThreadedFrameGrabber, stream_service
+
+        # Grabber tolerates transient dark/dropped frames instead of dropping after ~0.2s
+        grabber = ThreadedFrameGrabber(src=0)
+        self.assertGreaterEqual(grabber._max_consecutive_unusable, 40)
+
+        prev_mode = stream_service.mode
+        prev_frame = stream_service._latest_ingested_frame
+        prev_ts = stream_service._latest_ingested_ts
+        try:
+            # Simulate an active browser camera stream whose last frame arrived 8s ago (> old 5s timeout)
+            stream_service.set_mode("browser")
+            with stream_service._lock:
+                stream_service._latest_ingested_frame = np.zeros((360, 640, 3), dtype=np.uint8)
+                stream_service._latest_ingested_ts = time.time() - 8.0
+
+            status = stream_service.get_camera_status()
+            self.assertTrue(status["is_connected"])
+            self.assertEqual(status["active_source"], "browser_camera")
+            self.assertTrue(stream_service.has_fresh_browser_stream())
+
+            # Passive ?mode=webcam must NOT clobber an active fresh browser camera stream
+            res = self.client.get("/api/v1/stream/feed/CAM-02?mode=webcam")
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(stream_service.mode, "browser")
+            self.assertEqual(res["X-Accel-Buffering"], "no")
+            self.assertIn("no-cache", res["Cache-Control"])
+
+            # Explicit POST /stream/mode still switches when operator explicitly requests it
+            switch_res = self.client.post(
+                "/api/v1/stream/mode",
+                data=json.dumps({"mode": "simulated"}),
+                content_type="application/json",
+            )
+            self.assertEqual(switch_res.status_code, 200)
+            self.assertEqual(stream_service.mode, "simulated")
+        finally:
+            stream_service.set_mode(prev_mode)
+            with stream_service._lock:
+                stream_service._latest_ingested_frame = prev_frame
+                stream_service._latest_ingested_ts = prev_ts
+
 
 class ProductionWebSocketAuthTest(unittest.IsolatedAsyncioTestCase):
     async def test_ws_rejects_unauthenticated_when_required(self):

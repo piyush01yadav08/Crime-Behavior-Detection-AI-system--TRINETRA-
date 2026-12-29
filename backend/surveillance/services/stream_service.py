@@ -52,7 +52,7 @@ class ThreadedFrameGrabber:
 
         # Unusable frame tracking
         self._consecutive_unusable_count = 0
-        self._max_consecutive_unusable = 10
+        self._max_consecutive_unusable = 40
         self._last_logged_status: Optional[Tuple[str, str]] = None
 
     def _update_status(self, new_status: str, reason: str):
@@ -155,51 +155,73 @@ class ThreadedFrameGrabber:
         self._last_reconnect_attempt = now
         self.status = "reconnecting"
 
+        # On Windows, try DirectShow first for USB/integrated cams, then fall back to default MSMF backend
+        open_attempts = []
+        if os.name == "nt" and isinstance(self.src, int):
+            open_attempts = [(cv2.CAP_DSHOW, "CAP_DSHOW"), (None, "default")]
+        else:
+            open_attempts = [(None, "default")]
+
+        last_reason = "Could not open camera device"
+        last_status = "disconnected"
+
         try:
-            if os.name == "nt" and isinstance(self.src, int):
-                cap = cv2.VideoCapture(self.src, cv2.CAP_DSHOW)
-            else:
-                cap = cv2.VideoCapture(self.src)
-
-            if not cap.isOpened():
-                self._update_status("disconnected", f"Could not open camera device source {self.src}")
-                return False
-
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-
-            # Warmup frames to let hardware AGC settle
-            usable_count = 0
-            last_reason = "No frames read"
-            warmup_frames = 5
-            for _ in range(warmup_frames):
-                ret, test_frame = cap.read()
-                if not ret or test_frame is None:
+            for backend, backend_name in open_attempts:
+                cap = cv2.VideoCapture(self.src, backend) if backend is not None else cv2.VideoCapture(self.src)
+                if not cap.isOpened():
+                    last_reason = f"Could not open camera device source {self.src} ({backend_name})"
+                    last_status = "disconnected"
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
                     continue
-                is_usable, reason, _ = self._evaluate_frame(test_frame)
-                if is_usable:
-                    usable_count += 1
-                else:
-                    last_reason = reason
 
-            if usable_count == 0:
-                self._update_status("unusable", f"Camera source {self.src} opened but frames are unusable: {last_reason}")
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
                 try:
-                    cap.release()
+                    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
                 except Exception:
                     pass
-                self.cap = None
-                self.is_connected = False
-                self.is_usable = False
-                return False
 
-            self.cap = cap
-            self.is_connected = True
-            self.is_usable = True
-            self._consecutive_unusable_count = 0
-            self._update_status("connected", f"Camera source {self.src} connected successfully")
-            return True
+                # Warmup frames with brief pauses so hardware AGC / auto-exposure can settle
+                usable_count = 0
+                warmup_reason = "No frames read"
+                warmup_frames = 12
+                for _ in range(warmup_frames):
+                    if not self._running:
+                        cap.release()
+                        return False
+                    ret, test_frame = cap.read()
+                    if not ret or test_frame is None:
+                        self._stop_event.wait(0.05)
+                        continue
+                    is_usable, reason, _ = self._evaluate_frame(test_frame)
+                    if is_usable:
+                        usable_count += 1
+                        if usable_count >= 2:
+                            break
+                    else:
+                        warmup_reason = reason
+                        self._stop_event.wait(0.05)
 
+                if usable_count == 0:
+                    last_status = "unusable"
+                    last_reason = f"Camera source {self.src} opened ({backend_name}) but frames are unusable: {warmup_reason}"
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    continue
+
+                self.cap = cap
+                self.is_connected = True
+                self.is_usable = True
+                self._consecutive_unusable_count = 0
+                self._update_status("connected", f"Camera source {self.src} connected successfully ({backend_name})")
+                return True
+
+            self._update_status(last_status, last_reason)
         except Exception as e:
             self._update_status("disconnected", f"Camera open exception on source {self.src}: {e}")
 
@@ -232,7 +254,7 @@ class ThreadedFrameGrabber:
                     self.is_usable = False
                     self._stop_event.wait(1.0)
                 else:
-                    self._stop_event.wait(0.02)
+                    self._stop_event.wait(0.05)
                 continue
 
             is_usable, reason, _ = self._evaluate_frame(raw)
@@ -251,7 +273,7 @@ class ThreadedFrameGrabber:
                     self._stop_event.wait(self.reconnect_cooldown)
                     continue
                 else:
-                    self._stop_event.wait(0.02)
+                    self._stop_event.wait(0.05)
                     continue
 
             self._consecutive_unusable_count = 0
@@ -277,6 +299,9 @@ class ThreadedFrameGrabber:
 
 
 class StreamService:
+    BROWSER_FRAME_STALE_SECONDS = 15.0
+    KEEPALIVE_INTERVAL_SECONDS = 2.5
+
     def __init__(self):
         self.mode = "webcam"  # "webcam" or "simulated"
         self.active_camera_id = "CAM-02"
@@ -334,7 +359,7 @@ class StreamService:
         with self._lock:
             if self.mode == "browser":
                 age = time.time() - self._latest_ingested_ts
-                is_fresh = self._latest_ingested_frame is not None and age < 5.0
+                is_fresh = self._latest_ingested_frame is not None and age < self.BROWSER_FRAME_STALE_SECONDS
                 return {
                     "mode": "browser",
                     "status": "connected" if is_fresh else "waiting_for_frames",
@@ -557,7 +582,7 @@ class StreamService:
                 grabber_ref = self.grabber
 
             if current_mode == "browser":
-                if self._latest_ingested_frame is not None and (time.time() - self._latest_ingested_ts) < 5.0:
+                if self._latest_ingested_frame is not None and (time.time() - self._latest_ingested_ts) < self.BROWSER_FRAME_STALE_SECONDS:
                     frame = self._latest_ingested_frame.copy()
                     capture_ts = self._latest_ingested_ts
                     self._active_source = "browser_camera"
@@ -697,12 +722,8 @@ class StreamService:
                     self.grabber.stop()
                     self.grabber = None
 
-        # Ensure background AI inference worker is running
-        with self._lock:
-            if self._ai_worker_thread is None or not self._ai_worker_thread.is_alive():
-                self._running = True
-                self._ai_worker_thread = threading.Thread(target=self._ai_inference_worker_loop, daemon=True)
-                self._ai_worker_thread.start()
+        # Ensure background capture + AI inference workers are running
+        self._ensure_worker()
 
         # Enqueue frame for async YOLOv8 + Kalman-IoU + behavior analysis
         with self._pending_ai_lock:
@@ -739,25 +760,39 @@ class StreamService:
         with self._new_frame_event:
             return self._latest_jpeg
 
+    def has_fresh_browser_stream(self) -> bool:
+        with self._lock:
+            return (
+                self.mode == "browser"
+                and self._latest_ingested_frame is not None
+                and (time.time() - self._latest_ingested_ts) < self.BROWSER_FRAME_STALE_SECONDS
+            )
+
     def generate_frames(self, camera_id: str = "CAM-02") -> Generator[bytes, None, None]:
         """Synchronous frame generator for WSGI, unit tests, and snapshot callers."""
         self.set_active_camera(camera_id)
         self._ensure_worker()
         last_seq = -1
+        last_emit_ts = 0.0
 
         try:
             while self._running:
                 frame_data = None
+                now = time.time()
                 with self._new_frame_event:
                     if self._latest_jpeg is None or self._frame_seq == last_seq:
                         self._new_frame_event.wait(timeout=0.2)
                     if not self._running:
                         break
-                    if self._latest_jpeg is not None and self._frame_seq != last_seq:
+                    if self._latest_jpeg is not None and (
+                        self._frame_seq != last_seq
+                        or (now - last_emit_ts) >= self.KEEPALIVE_INTERVAL_SECONDS
+                    ):
                         frame_data = self._latest_jpeg
                         last_seq = self._frame_seq
 
                 if frame_data is not None:
+                    last_emit_ts = time.time()
                     header = (
                         b"--frame\r\n"
                         b"Content-Type: image/jpeg\r\n"
@@ -782,16 +817,22 @@ class StreamService:
         self.set_active_camera(camera_id)
         self._ensure_worker()
         last_seq = -1
+        last_emit_ts = 0.0
 
         try:
             while self._running:
                 frame_data = None
+                now = time.time()
                 with self._new_frame_event:
-                    if self._latest_jpeg is not None and self._frame_seq != last_seq:
+                    if self._latest_jpeg is not None and (
+                        self._frame_seq != last_seq
+                        or (now - last_emit_ts) >= self.KEEPALIVE_INTERVAL_SECONDS
+                    ):
                         frame_data = self._latest_jpeg
                         last_seq = self._frame_seq
 
                 if frame_data is not None:
+                    last_emit_ts = time.time()
                     header = (
                         b"--frame\r\n"
                         b"Content-Type: image/jpeg\r\n"

@@ -29,6 +29,16 @@ class StreamService {
     return this._withToken(`${STREAM_URL}/snapshot`);
   }
 
+  async _fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      return await fetch(url, controller ? { ...options, signal: controller.signal } : options);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async ingestFrame(blob, cameraId = "CAM-02") {
     try {
       const formData = new FormData();
@@ -41,16 +51,23 @@ class StreamService {
         headers.Authorization = `Token ${token}`;
       }
 
-      const response = await fetch(`${STREAM_URL}/ingest`, {
-        method: "POST",
-        headers,
-        body: formData,
-      });
+      const response = await this._fetchWithTimeout(
+        `${STREAM_URL}/ingest`,
+        {
+          method: "POST",
+          headers,
+          body: formData,
+        },
+        8000
+      );
       if (!response.ok) {
         return { error: `Ingest failed (${response.status})` };
       }
       return await response.json();
     } catch (e) {
+      if (e?.name === "AbortError") {
+        return { error: "Frame upload timed out — retrying..." };
+      }
       return { error: e?.message || "Could not upload camera frame." };
     }
   }
@@ -299,20 +316,31 @@ class StreamService {
   }
 
   async ingestPairedFrame(blob, cameraId, pairingToken) {
-    const formData = new FormData();
-    formData.append("frame", blob, "frame.jpg");
-    formData.append("camera_id", cameraId);
-    formData.append("pairing_token", pairingToken);
-    const response = await fetch(`${STREAM_URL}/ingest`, {
-      method: "POST",
-      headers: { "X-Pairing-Token": pairingToken },
-      body: formData,
-    });
-    if (!response.ok) {
-      const payload = await response.json().catch(() => ({}));
-      return { error: payload.error || `Upload failed (${response.status})`, status: response.status };
+    try {
+      const formData = new FormData();
+      formData.append("frame", blob, "frame.jpg");
+      formData.append("camera_id", cameraId);
+      formData.append("pairing_token", pairingToken);
+      const response = await this._fetchWithTimeout(
+        `${STREAM_URL}/ingest`,
+        {
+          method: "POST",
+          headers: { "X-Pairing-Token": pairingToken },
+          body: formData,
+        },
+        8000
+      );
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        return { error: payload.error || `Upload failed (${response.status})`, status: response.status };
+      }
+      return await response.json();
+    } catch (e) {
+      if (e?.name === "AbortError") {
+        return { error: "Frame upload timed out — retrying..." };
+      }
+      return { error: e?.message || "Could not upload camera frame." };
     }
-    return await response.json();
   }
 }
 
