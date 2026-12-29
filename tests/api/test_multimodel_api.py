@@ -136,6 +136,57 @@ class MultiModelAPITest(unittest.TestCase):
             format="json",
         )
 
+    def test_all_behavior_alert_toggles(self):
+        from alerts.models import Alert, SystemSetting
+        from surveillance.services.ai_engine_service import ai_engine_service
+
+        SystemSetting.objects.filter(key="alertToggles").delete()
+        ai_engine_service.apply_alert_toggles(
+            {
+                "weapon": True, "fight": True, "crowd_panic": True, "restricted_area": True,
+                "aggression": True, "fall": True, "pursuit": True, "running": True, "loitering": False,
+            },
+            persist=False,
+        )
+
+        get_res = self.client.get("/api/v1/stream/ai/alert-toggles")
+        self.assertEqual(get_res.status_code, 200)
+        data = get_res.json()
+        self.assertEqual(len(data["definitions"]), 9)
+        self.assertFalse(data["toggles"]["loitering"])
+        self.assertTrue(data["toggles"]["running"])
+
+        # Turn OFF running & restricted_area
+        upd = self.client.post(
+            "/api/v1/stream/ai/alert-toggles",
+            {"toggles": {"running": False, "restricted_area": False, "loitering": True}},
+            format="json",
+        )
+        self.assertEqual(upd.status_code, 200)
+        self.assertFalse(upd.json()["toggles"]["running"])
+        self.assertFalse(upd.json()["toggles"]["restricted_area"])
+        # Syncs loitering flag cleanly
+        ls = self.client.get("/api/v1/stream/ai/loitering/settings").json()
+        self.assertTrue(ls["enabled"])
+
+        # Hard suppression inside _persist_alert
+        before_run = Alert.objects.filter(behavior="Running / Sprinting Detected").count()
+        before_zone = Alert.objects.filter(behavior="Restricted Area Violation").count()
+        ai_engine_service._handle_behavior_alert({"behavior": "Running / Sprinting Detected", "personId": "TRK-1"})
+        ai_engine_service._handle_breach_alert({"track_id": 1, "zone_name": "Zone A"})
+        self.assertEqual(Alert.objects.filter(behavior="Running / Sprinting Detected").count(), before_run)
+        self.assertEqual(Alert.objects.filter(behavior="Restricted Area Violation").count(), before_zone)
+
+        # Persisted in DB
+        self.assertFalse(SystemSetting.objects.get(key="alertToggles").value["running"])
+
+        # Re-enable defaults (keeping loitering OFF)
+        self.client.post(
+            "/api/v1/stream/ai/alert-toggles",
+            {"toggles": {"running": True, "restricted_area": True, "loitering": False}},
+            format="json",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

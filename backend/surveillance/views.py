@@ -254,6 +254,18 @@ class ZoneConfigAPIView(APIView):
         return Response({"status": "deleted", "cameraId": camera_id, **ctx.zone_monitor.to_dict()})
 
 
+class AlertTogglesAPIView(APIView):
+    """Read or update per-behavior ON/OFF alert toggles (persisted in DB, enforced in _persist_alert)."""
+    def get(self, request):
+        return Response(ai_engine_service.get_alert_toggles())
+
+    def post(self, request):
+        data = request.data or {}
+        raw_toggles = data.get("toggles") if isinstance(data.get("toggles"), dict) else data
+        updated = ai_engine_service.apply_alert_toggles(raw_toggles, persist=True)
+        return Response({"status": "updated", **updated})
+
+
 class LoiteringSettingsAPIView(APIView):
     """Read or update loitering alert enable toggle & user-defined dwell time threshold (persisted in DB)."""
     def get(self, request):

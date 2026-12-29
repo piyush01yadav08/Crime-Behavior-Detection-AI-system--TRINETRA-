@@ -82,6 +82,20 @@ export function SettingsPage() {
   });
   const [loiteringSavedMsg, setLoiteringSavedMsg] = useState("");
 
+  const [alertToggleDefs, setAlertToggleDefs] = useState([]);
+  const [alertToggles, setAlertToggles] = useState({
+    weapon: true,
+    fight: true,
+    crowd_panic: true,
+    restricted_area: true,
+    aggression: true,
+    fall: true,
+    pursuit: true,
+    running: true,
+    loitering: false,
+  });
+  const [togglesSavedMsg, setTogglesSavedMsg] = useState("");
+
   const [notifications, setNotifications] = useState({
     desktopPush: true,
     emailDigest: true,
@@ -120,6 +134,14 @@ export function SettingsPage() {
         if (saved.notifications) setNotifications((n) => ({ ...n, ...saved.notifications }));
         if (saved.systemSettings) setSystemSettings((s) => ({ ...s, ...saved.systemSettings }));
         if (saved.appearance) setAppearance((ap) => ({ ...ap, ...saved.appearance }));
+      }
+    }).catch(() => {});
+
+    // Fetch live per-behavior ON/OFF alert toggles
+    streamService.getAlertToggles().then((res) => {
+      if (res && typeof res === "object") {
+        if (res.toggles) setAlertToggles((prev) => ({ ...prev, ...res.toggles }));
+        if (Array.isArray(res.definitions)) setAlertToggleDefs(res.definitions);
       }
     }).catch(() => {});
 
@@ -191,10 +213,11 @@ export function SettingsPage() {
         api.post("/settings/profile", profile),
         api.post("/settings/cameraSettings", cameraSettings),
         api.post("/settings/alertPreferences", alertPreferences),
+        streamService.updateAlertToggles(alertToggles),
         streamService.updateLoiteringSettings(
           loiteringSettings.distanceThreshold,
           loiteringSettings.timeThreshold,
-          loiteringSettings.enabled
+          alertToggles.loitering
         ),
         api.post("/settings/notifications", notifications),
         api.post("/settings/systemSettings", systemSettings),
@@ -601,6 +624,126 @@ export function SettingsPage() {
               </div>
             </div>
 
+            {/* ALL-BEHAVIOR ON/OFF ALERT TOGGLES */}
+            <div className="p-4 rounded-xl bg-[#070d1c] border border-[#16274a] space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Behavior Alert Toggles (ON / OFF)
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    Turn individual alert types on or off globally across all cameras. Disabled alerts are never saved to the database or pushed over WebSocket.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                    {Object.values(alertToggles).filter(Boolean).length} / {Object.keys(alertToggles).length} ON
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = Object.fromEntries(Object.keys(alertToggles).map((k) => [k, true]));
+                      setAlertToggles(next);
+                      setLoiteringSettings((l) => ({ ...l, enabled: true }));
+                    }}
+                    className="px-2 py-1 rounded-lg bg-[#091122] border border-[#172748] text-[10px] text-emerald-300 hover:border-emerald-500/40"
+                  >
+                    All On
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = Object.fromEntries(Object.keys(alertToggles).map((k) => [k, false]));
+                      setAlertToggles(next);
+                      setLoiteringSettings((l) => ({ ...l, enabled: false }));
+                    }}
+                    className="px-2 py-1 rounded-lg bg-[#091122] border border-[#172748] text-[10px] text-slate-300 hover:border-red-500/40"
+                  >
+                    All Off
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {(alertToggleDefs.length > 0
+                  ? alertToggleDefs
+                  : [
+                      { key: "weapon", label: "Weapon Detected", severity: "CRITICAL", description: "COCO weapons & custom firearms" },
+                      { key: "fight", label: "Fight / Altercation Detected", severity: "CRITICAL", description: "Sustained contact & agitation" },
+                      { key: "crowd_panic", label: "Crowd Panic Pattern", severity: "CRITICAL", description: "3+ subjects sprinting together" },
+                      { key: "restricted_area", label: "Restricted Area Violation", severity: "CRITICAL", description: "Zone entry or tripwire crossing" },
+                      { key: "aggression", label: "Aggressive Interaction", severity: "HIGH", description: "Rapid closing convergence" },
+                      { key: "fall", label: "Fall / Collapse Detected", severity: "HIGH", description: "Horizontal collapse >= 1.5s" },
+                      { key: "pursuit", label: "Pursuit / Chase Detection", severity: "HIGH", description: "Aligned high-speed chase" },
+                      { key: "running", label: "Running / Sprinting Detected", severity: "MEDIUM", description: "Sustained running velocity" },
+                      { key: "loitering", label: "Loitering Pattern Confirmed", severity: "HIGH", description: "Custom dwell time threshold" },
+                    ]
+                ).map((item) => {
+                  const isOn = Boolean(alertToggles[item.key]);
+                  const sevClass =
+                    item.severity === "CRITICAL"
+                      ? "bg-red-500/20 text-red-300 border-red-500/30"
+                      : item.severity === "HIGH"
+                      ? "bg-orange-500/20 text-orange-300 border-orange-500/30"
+                      : "bg-amber-500/20 text-amber-300 border-amber-500/30";
+                  return (
+                    <label
+                      key={item.key}
+                      className={`flex items-start justify-between gap-2.5 p-3 rounded-xl border cursor-pointer transition ${
+                        isOn
+                          ? "bg-[#0a1428] border-cyan-500/40"
+                          : "bg-[#060b16] border-[#132038] opacity-70"
+                      }`}
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-white text-[11px] leading-tight">
+                            {item.label}
+                          </span>
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border ${sevClass}`}>
+                            {item.severity}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-400 leading-snug">{item.description}</p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={isOn}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setAlertToggles((prev) => ({ ...prev, [item.key]: checked }));
+                          if (item.key === "loitering") {
+                            setLoiteringSettings((l) => ({ ...l, enabled: checked }));
+                          }
+                        }}
+                        className="accent-cyan-400 w-4 h-4 mt-0.5 shrink-0"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] font-mono text-emerald-300">{togglesSavedMsg}</span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await streamService.updateAlertToggles(alertToggles);
+                    if (res && res.toggles) {
+                      setAlertToggles((prev) => ({ ...prev, ...res.toggles }));
+                      setLoiteringSettings((l) => ({ ...l, enabled: Boolean(res.toggles.loitering) }));
+                      const onCount = Object.values(res.toggles).filter(Boolean).length;
+                      setTogglesSavedMsg(`Saved: ${onCount} / ${Object.keys(res.toggles).length} alerts enabled`);
+                      setTimeout(() => setTogglesSavedMsg(""), 3000);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 hover:bg-cyan-500/30 text-xs font-semibold transition"
+                >
+                  Apply Alert Toggles
+                </button>
+              </div>
+            </div>
+
             {/* LOITERING ALERT TIMER CONTROL */}
             <div className="p-4 rounded-xl bg-[#070d1c] border border-cyan-500/30 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -629,9 +772,11 @@ export function SettingsPage() {
                 <input
                   type="checkbox"
                   checked={loiteringSettings.enabled}
-                  onChange={(e) =>
-                    setLoiteringSettings({ ...loiteringSettings, enabled: e.target.checked })
-                  }
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setLoiteringSettings({ ...loiteringSettings, enabled: checked });
+                    setAlertToggles((prev) => ({ ...prev, loitering: checked }));
+                  }}
                   className="accent-cyan-400 w-4 h-4 rounded"
                 />
                 <div>

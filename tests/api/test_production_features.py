@@ -173,7 +173,7 @@ class ProductionFeaturesTest(TestCase):
         saved = engine._persist_alert({
             "id": alert_id,
             "camera": "CAM-SNAP-01",
-            "behavior": "Loitering Pattern Confirmed",
+            "behavior": "Restricted Area Violation",
             "riskScore": 80,
             "severity": "HIGH",
             "personId": "TRK-500",

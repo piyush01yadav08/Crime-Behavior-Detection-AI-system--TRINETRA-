@@ -91,6 +91,24 @@ class StreamService {
     }
   }
 
+  async getAlertToggles() {
+    try {
+      return await api.get("/stream/ai/alert-toggles");
+    } catch (e) {
+      console.warn("Could not load alert toggles:", e);
+      return null;
+    }
+  }
+
+  async updateAlertToggles(toggles) {
+    try {
+      return await api.post("/stream/ai/alert-toggles", { toggles });
+    } catch (e) {
+      console.warn("Could not update alert toggles:", e);
+      return null;
+    }
+  }
+
   async getLoiteringSettings() {
     try {
       return await api.get("/stream/ai/loitering/settings");

@@ -8,6 +8,7 @@ from .views import (
     StreamModeAPIView,
     AIStatusAPIView,
     ZoneConfigAPIView,
+    AlertTogglesAPIView,
     LoiteringSettingsAPIView,
     TriggerLoiteringDemoAPIView,
     TrainingStatusAPIView,
@@ -38,6 +39,7 @@ urlpatterns = [
     # AI Engine Controls
     path("ai/status", AIStatusAPIView.as_view(), name="ai-status"),
     path("ai/zones", ZoneConfigAPIView.as_view(), name="ai-zones"),
+    path("ai/alert-toggles", AlertTogglesAPIView.as_view(), name="ai-alert-toggles"),
     path("ai/loitering/settings", LoiteringSettingsAPIView.as_view(), name="ai-loitering-settings"),
     path("ai/trigger-loitering-demo", TriggerLoiteringDemoAPIView.as_view(), name="ai-trigger-demo"),
     # In-App Model Training Studio
